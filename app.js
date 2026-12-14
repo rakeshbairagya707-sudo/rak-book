@@ -15,8 +15,23 @@ const firebaseConfig = {
   messagingSenderId: "542668047376",
   appId: "1:542668047376:web:c2a255a4180e65b2c3f695"
 };
-const OWNER_EMAIL = "rakeshbairagya707@gmail.com";        // the Firebase Email/Password account of the shop owner (must match Firestore rules)
+const OWNER_EMAIL = "rakeshbairagya707@gmail.com";        // SOFTWARE OWNER / SUPER ADMIN email (Firebase Email/Password account; must match firestore.rules)
 const STAFF_DOMAIN = "staff.garmentpos.app";    // internal fake-email domain used for Login-ID based staff accounts
+const SUPER_ADMIN_EMAIL = OWNER_EMAIL.trim().toLowerCase();   // only this account sees the Admin / Subscription panel
+const REMIND_DAYS = 5;                          // show "subscription expiring" reminder this many days before expiryDate
+const PLANS = [                                 // subscription plans  (EDIT the prices to your real rates)
+  { name: 'Trial', days: 7, price: 0 },
+  { name: 'Monthly', days: 30, price: 499 },
+  { name: 'Quarterly', days: 90, price: 1299 },
+  { name: 'Yearly', days: 365, price: 4499 }
+];
+const PAYMENT = {                               // shown on the Renew screen (EDIT / fill these)
+  upiId: '',                                    // e.g. 'yourname@upi'
+  qrImage: '',                                  // URL of your UPI QR image (optional)
+  bankInfo: '',                                 // e.g. 'A/C Name: ...\nA/C No: ...\nIFSC: ...'
+  supportWhatsapp: '',                          // your WhatsApp number with country code, e.g. '919XXXXXXXXX'
+  gateway: { provider: 'razorpay', enabled: false }   // future: 'razorpay' | 'cashfree' — see payWithGateway() hook below
+};
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -85,6 +100,20 @@ function csvDownload(name, head, rows) {
   a.download = name + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function copyText(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Link copied')).catch(() => prompt('Copy this link:', t)); }
+function copyVal(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied')).catch(() => prompt('Copy this:', t)); }
+
+/* ---- Multi-store helpers: each shop's data lives ONLY under stores/{SID}/... (strict isolation) ---- */
+let SID = '';                                                      // active store id (set at login, or from the ?store= link)
+const scol = n => collection(db, 'stores', SID, n);                // store-scoped collection
+const sdoc = (n, id) => doc(db, 'stores', SID, n, id);             // store-scoped document
+const storeLink = (id = SID) => base() + '?store=' + encodeURIComponent(id);   // unique Customer Online Store link
+const slugify = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'store';
+const rndStr = n => { const c = 'abcdefghjkmnpqrstuvwxyz23456789', a = new Uint32Array(n); crypto.getRandomValues(a); return [...a].map(x => c[x % c.length]).join(''); };
+const genPw = () => { const c = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', a = new Uint32Array(10); crypto.getRandomValues(a); return [...a].map(x => c[x % c.length]).join(''); };
+const expMs = k => new Date(k + 'T23:59:59').getTime();           // expiry = end of the expiryDate day
+const subState = st => (!st || !st.licenseId || st.status === 'blocked') ? 'blocked' : (st.status === 'expired' || num(st.expiryMs) < Date.now()) ? 'expired' : 'active';
+const daysLeft = st => Math.ceil((num(st?.expiryMs) - Date.now()) / 86400000);
+const stateChip = x => `<span class="chip ${{ active: 'bg-emerald-100 text-emerald-700', expired: 'bg-amber-100 text-amber-700', blocked: 'bg-red-100 text-red-700' }[x] || 'bg-slate-100'}">${x}</span>`;
 
 async function compressImage(file, max = 640) {
   const url = URL.createObjectURL(file);
@@ -127,33 +156,50 @@ const S = {
   pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 } },
   inv: { q: '', cat: '' }, ordF: 'Pending', expTab: 'exp', cashDate: today(), dueQ: '', userF: 'all',
   rep: { tab: 'sales', from: addDays(today(), -30), to: today() },
-  chart: null
+  chart: null,
+  store: null, isSuper: false, lock: null, stores: [], renewReqs: [], adm: { q: '' }, renewReqId: ''
 };
 const A = window.A = {};
-const view = new URLSearchParams(location.search).get('view') || 'admin';
-let unsubs = [];
+const params = new URLSearchParams(location.search);
+const storeParam = (params.get('store') || params.get('shop') || '').trim();      // ?store=STORE_ID  (or ?shop=slug)
+const view = params.get('view') || (storeParam ? 'shop' : 'admin');
+if (view === 'shop') SID = storeParam;
+let unsubs = [], dunsubs = [], subTimer, lastKey = '';            // unsubs = session listeners, dunsubs = store-data listeners
 
 /* ===================== 5. BOOT ===================== */
 try { const c = JSON.parse(localStorage.getItem('storeCache') || '{}'); if (c.storeName) S.settings.storeName = c.storeName; } catch (e) { }
-if (view === 'shop') startShop(); else { onAuthStateChanged(auth, handleUser); }
+/* boot moved to the end of this file (section 23) so every const below is initialised first */
 
 /* ===================== 6. AUTH ===================== */
 async function handleUser(u) {
-  unsubs.forEach(f => f()); unsubs = []; S.loaded = {};
-  if (!u) { S.user = null; return renderLogin(); }
+  unsubs.forEach(f => f()); unsubs = []; dunsubs.forEach(f => f()); dunsubs = []; S.loaded = {}; clearInterval(subTimer); lastKey = '';
+  if (!u) { S.user = null; S.store = null; S.isSuper = false; S.lock = null; SID = ''; return renderLogin(); }
   busy(true);
   try {
-    if (u.email === OWNER_EMAIL) S.user = { id: 'owner', name: 'Owner', role: 'Owner', isOwner: true, permissions: {} };
-    else {
+    const email = (u.email || '').toLowerCase();
+    S.isSuper = email === SUPER_ADMIN_EMAIL; S.store = null; S.lock = null; SID = '';
+    if (email.endsWith('@' + STAFF_DOMAIN)) {
+      // Staff / Delivery Boy: find their store through uid_map
       const m = await getDoc(doc(db, 'uid_map', u.uid));
-      if (!m.exists()) throw new Error('This account is not linked to any user');
-      const ud = await getDoc(doc(db, 'users', m.data().userId));
+      if (!m.exists() || !m.data().storeId) throw new Error('This account is not linked to any user');
+      SID = m.data().storeId;
+      const ud = await getDoc(sdoc('users', m.data().userId));
       if (!ud.exists() || !ud.data().active) throw new Error('Account is inactive or removed');
       S.user = { id: ud.id, ...ud.data() };
+      const sd = await getDoc(doc(db, 'stores', SID));
+      if (!sd.exists()) throw new Error('Invalid or Blocked License - Contact Support');
+      S.store = { id: sd.id, ...sd.data() };
+    } else {
+      // Shop owner (bound to ownerEmail of a license)  and/or the Super Admin
+      const qs = await getDocs(query(collection(db, 'stores'), where('ownerEmail', '==', email)));
+      if (!qs.empty) { S.store = { id: qs.docs[0].id, ...qs.docs[0].data() }; SID = S.store.id; }
+      else if (!S.isSuper) throw new Error('Invalid or Blocked License - Contact Support');
+      S.user = S.store ? { id: 'owner', name: S.store.ownerName || 'Owner', role: 'Owner', isOwner: true, permissions: {} } : { id: 'super', name: 'Super Admin', role: 'Super Admin', isOwner: false, permissions: {} };
     }
     S.user.isDelivery = S.user.role === 'Delivery Boy';
     if (view === 'delivery' && !S.user.isDelivery) throw new Error('This link is only for Delivery Boy accounts');
-    startApp();
+    if (S.isSuper) { S.page = 'admin'; startSuper(); }
+    if (S.store) watchStore(); else enterStore();
   } catch (e) { console.error(e); await signOut(auth); toast(friendly(e), 'err'); }
   finally { busy(false); }
 }
@@ -198,7 +244,7 @@ A.logout = () => signOut(auth);
 let warned = false;
 function listen(name, key, q) {
   let first = true;
-  unsubs.push(onSnapshot(q || collection(db, name), snap => {
+  dunsubs.push(onSnapshot(q || scol(name), snap => {
     if (key === 'cash') { S.cash = {}; snap.docs.forEach(d => S.cash[d.id] = d.data()); }
     else S[key] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     if (key === 'orders' && !first && !S.user.isDelivery) snap.docChanges().forEach(c => { if (c.type === 'added') toast('🛒 New online order ' + (c.doc.data().no || ''), 'info'); });
@@ -206,10 +252,10 @@ function listen(name, key, q) {
   }, e => { console.warn(name, e.message); if (!warned) { warned = true; toast('Some data could not be loaded: ' + e.message, 'err'); } }));
 }
 function startApp() {
-  if (S.user.isDelivery) listen('online_orders', 'orders', query(collection(db, 'online_orders'), where('assignedDeliveryBoyId', '==', S.user.id)));
+  if (S.user.isDelivery) listen('online_orders', 'orders', query(scol('online_orders'), where('assignedDeliveryBoyId', '==', S.user.id)));
   else {
     [['items', 'items'], ['customers', 'customers'], ['suppliers', 'suppliers'], ['sales', 'sales'], ['returns', 'returns'], ['purchases', 'purchases'], ['expenses', 'expenses'], ['online_orders', 'orders'], ['users', 'users'], ['dues_payments', 'duePays'], ['supplier_payments', 'supPays'], ['cash', 'cash']].forEach(([n, k]) => listen(n, k));
-    unsubs.push(onSnapshot(doc(db, 'meta', 'settings'), d => { S.settings = { ...DEF_SETTINGS, ...(d.data() || {}) }; try { localStorage.setItem('storeCache', JSON.stringify({ storeName: S.settings.storeName })); } catch (e) { } S.loaded.settings = true; refresh(); }));
+    dunsubs.push(onSnapshot(sdoc('meta', 'settings'), d => { S.settings = { ...DEF_SETTINGS, ...(d.data() || {}) }; try { localStorage.setItem('storeCache', JSON.stringify({ storeName: S.settings.storeName })); } catch (e) { } S.loaded.settings = true; refresh(); }));
   }
   renderShell();
 }
@@ -217,7 +263,7 @@ let rt;
 function refresh() {
   clearTimeout(rt);
   rt = setTimeout(() => {
-    if (!S.user) return;
+    if (!S.user || (S.lock && !S.isSuper)) return;
     autoFinalize();
     if (S.user.isDelivery) { if (!$('#modal')) renderDelivery(); return; }
     updateBadges();
@@ -240,21 +286,22 @@ const NAV = [
   { id: 'expenses', label: '💸 Expenses & Cashbook', p: 'canViewExpenses' },
   { id: 'reports', label: '📈 Reports', p: 'canViewReports' },
   { id: 'users', label: '👥 Users & Permissions', p: 'canViewUsers' },
-  { id: 'settings', label: '⚙️ Store Settings', owner: true }
+  { id: 'settings', label: '⚙️ Store Settings', owner: true },
+  { id: 'admin', label: '🛡 Admin / Subscriptions', super: true }
 ];
-const navAllowed = () => NAV.filter(n => n.owner ? isOwner() : can(n.p));
+const navAllowed = () => !S.store ? NAV.filter(n => n.super && S.isSuper) : NAV.filter(n => n.super ? S.isSuper : n.owner ? isOwner() : can(n.p));
 function renderShell() {
   const nav = navAllowed();
   if (!nav.find(n => n.id === S.page)) S.page = nav[0]?.id || 'none';
   $('#app').innerHTML = `<div class="flex min-h-screen">
     <aside id="side" class="hidden md:flex md:flex-col w-64 bg-slate-800 text-white p-3 fixed md:sticky top-0 h-screen z-40 overflow-y-auto">
-      <div class="px-2 py-3"><div class="font-bold text-lg leading-tight">${esc(S.settings.storeName)}</div><div class="text-xs text-slate-400">${esc(S.user.name)} • ${esc(S.user.role)}</div></div>
+      <div class="px-2 py-3"><div class="font-bold text-lg leading-tight">${esc(shellName())}</div><div class="text-xs text-slate-400">${esc(S.user.name)} • ${esc(S.user.role)}</div></div>
       <nav class="space-y-1 flex-1">${nav.map(n => `<button class="nav-btn" data-p="${n.id}" onclick="A.go('${n.id}')">${n.label}${n.badge ? '<span id="bdg" class="ml-auto hidden bg-red-500 text-white text-xs rounded-full px-2 py-0.5"></span>' : ''}</button>`).join('')}</nav>
       <button class="nav-btn mt-2 border border-slate-600" onclick="A.logout()">🚪 Logout</button>
     </aside>
     <div class="flex-1 min-w-0">
       <header class="md:hidden sticky top-0 z-30 bg-slate-800 text-white flex items-center justify-between px-3 py-3">
-        <button onclick="A.menu()" class="text-2xl">☰</button><div class="font-bold truncate px-2">${esc(S.settings.storeName)}</div><span id="bdgM" class="hidden bg-red-500 text-xs rounded-full px-2 py-0.5"></span>
+        <button onclick="A.menu()" class="text-2xl">☰</button><div class="font-bold truncate px-2">${esc(shellName())}</div><span id="bdgM" class="hidden bg-red-500 text-xs rounded-full px-2 py-0.5"></span>
       </header>
       <main id="content" class="p-3 md:p-6"></main>
     </div></div>`;
@@ -272,8 +319,9 @@ function renderPage() {
   if (!$('#content')) return;
   if (!navAllowed().find(n => n.id === S.page)) S.page = navAllowed()[0]?.id || 'none';
   if (!S.loaded.items && S.page !== 'settings' && S.page !== 'users') { /* still render with empty data */ }
+  if (S.lock && S.page !== 'admin') { $('#content').innerHTML = lockNotice(); return; }
   const r = (PAGES[S.page] || (() => ({ html: '<p class="p-6 text-slate-500">No access to any module. Ask the owner for permissions.</p>' })))();
-  $('#content').innerHTML = r.html;
+  $('#content').innerHTML = subBanner() + r.html;
   if (r.after) r.after();
   updateBadges();
 }
@@ -281,9 +329,9 @@ const title = (t, right = '') => `<div class="flex flex-wrap items-center justif
 const card = (inner, cls = '') => `<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 ${cls}">${inner}</div>`;
 const stat = (label, value, color = 'text-slate-800', sub = '') => `<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4"><div class="text-xs text-slate-500 font-semibold">${label}</div><div class="text-xl md:text-2xl font-bold ${color} mt-1">${value}</div>${sub ? `<div class="text-xs text-slate-400 mt-1">${sub}</div>` : ''}</div>`;
 const linksCard = () => `${card(`<div class="font-semibold mb-2">🔗 Shareable Links</div><div class="grid md:grid-cols-2 gap-3 text-sm">
-  <div><div class="text-xs text-slate-500">Customer Online Store</div><div class="break-all text-indigo-700">${esc(base())}?view=shop</div><div class="flex gap-2 mt-2"><button class="${BG}" onclick="A.copy('shop')">Copy Link</button><a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Shop online at ' + S.settings.storeName + ': ' + base() + '?view=shop')}">WhatsApp Share</a></div></div>
+  <div><div class="text-xs text-slate-500">Customer Online Store (your unique link)</div><div class="break-all text-indigo-700">${esc(storeLink())}</div><div class="flex gap-2 mt-2"><button class="${BG}" onclick="A.copy('shop')">Copy Link</button><a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Shop online at ' + S.settings.storeName + ': ' + storeLink())}">WhatsApp Share</a></div></div>
   <div><div class="text-xs text-slate-500">Delivery Boy Portal</div><div class="break-all text-indigo-700">${esc(base())}?view=delivery</div><div class="flex gap-2 mt-2"><button class="${BG}" onclick="A.copy('delivery')">Copy Link</button><a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Delivery portal login: ' + base() + '?view=delivery')}">WhatsApp Share</a></div></div></div>`, 'mb-4')}`;
-A.copy = k => copyText(base() + '?view=' + k);
+A.copy = k => copyText(k === 'shop' ? storeLink() : base() + '?view=' + k);
 
 /* ===================== 9. DASHBOARD ===================== */
 const netSales = d => sum(S.sales.filter(s => s.date === d), s => s.total) - sum(S.returns.filter(r => r.date === d), r => r.refund);
@@ -316,12 +364,12 @@ PAGES.dashboard = () => {
 /* ===================== 10. INVENTORY ===================== */
 let tmpPhoto = '';
 const stockOp = (b, it, size, delta) => {
-  b.update(doc(db, 'items', it.id), { [`sizeStock.${size}`]: increment(delta) });
-  if (it.showOnline) b.update(doc(db, 'store_items', it.id), { [`sizeStock.${size}`]: increment(delta) });
+  b.update(sdoc('items', it.id), { [`sizeStock.${size}`]: increment(delta) });
+  if (it.showOnline) b.update(sdoc('store_items', it.id), { [`sizeStock.${size}`]: increment(delta) });
 };
 async function syncMirror(id, it) {
-  if (it.showOnline) await setDoc(doc(db, 'store_items', id), { name: it.name, category: it.category || '', brand: it.brand || '', color: it.color || '', desc: it.desc || '', mrp: num(it.mrp), price: num(it.price), photo: it.photo || '', sizeStock: it.sizeStock || {} });
-  else await deleteDoc(doc(db, 'store_items', id)).catch(() => { });
+  if (it.showOnline) await setDoc(sdoc('store_items', id), { name: it.name, category: it.category || '', brand: it.brand || '', color: it.color || '', desc: it.desc || '', mrp: num(it.mrp), price: num(it.price), photo: it.photo || '', sizeStock: it.sizeStock || {} });
+  else await deleteDoc(sdoc('store_items', id)).catch(() => { });
 }
 PAGES.inventory = () => {
   const q = S.inv.q.toLowerCase(), cats = [...new Set(S.items.map(i => i.category).filter(Boolean))].sort();
@@ -383,12 +431,12 @@ A.itemSave = id => run(async () => {
   if (can('canViewCostPrice')) { d.cost = num(val('f_cost')); d.wholesale = num(val('f_ws')); }
   const dup = S.items.find(x => x.sku === d.sku && x.id !== id); if (dup) throw new Error('SKU already used by ' + dup.name);
   let rid = id;
-  if (id) await setDoc(doc(db, 'items', id), d, { merge: true });
-  else { if (d.cost === undefined) { d.cost = 0; d.wholesale = 0; } d.createdAt = Date.now(); rid = (await addDoc(collection(db, 'items'), d)).id; }
+  if (id) await setDoc(sdoc('items', id), d, { merge: true });
+  else { if (d.cost === undefined) { d.cost = 0; d.wholesale = 0; } d.createdAt = Date.now(); rid = (await addDoc(scol('items'), d)).id; }
   await syncMirror(rid, { ...(S.items.find(x => x.id === id) || {}), ...d });
   closeModal(); toast('Saved');
 });
-A.itemDel = id => { if (!confirm('Delete this garment permanently?')) return; run(async () => { await deleteDoc(doc(db, 'items', id)); await deleteDoc(doc(db, 'store_items', id)).catch(() => { }); toast('Deleted'); }); };
+A.itemDel = id => { if (!confirm('Delete this garment permanently?')) return; run(async () => { await deleteDoc(sdoc('items', id)); await deleteDoc(sdoc('store_items', id)).catch(() => { }); toast('Deleted'); }); };
 A.adjForm = id => {
   const i = S.items.find(x => x.id === id);
   modal('Stock Adjustment — ' + esc(i.name), `<p class="text-xs text-slate-500 mb-2">Enter + or − quantity (e.g. 5 or -2) for each size.</p><div class="grid grid-cols-4 gap-2">${SIZES.map(s => `<div><div class="text-xs text-center">${sizeLabel(s)} <b>(${num(i.sizeStock?.[s])})</b></div><input id="adj_${s}" type="number" class="${IN} text-center" value="0"></div>`).join('')}</div>
@@ -399,7 +447,7 @@ A.adjSave = id => run(async () => {
   const i = S.items.find(x => x.id === id), b = writeBatch(db), ch = {};
   SIZES.forEach(s => { const d = Math.floor(num(val('adj_' + s))); if (d) { if (num(i.sizeStock?.[s]) + d < 0) throw new Error(`${sizeLabel(s)} stock cannot go below 0`); stockOp(b, i, s, d); ch[s] = d; } });
   if (!Object.keys(ch).length) throw new Error('Nothing to adjust');
-  b.set(doc(collection(db, 'stock_log')), { itemId: id, name: i.name, changes: ch, reason: val('adj_r'), by: S.user.name, ts: Date.now(), date: today() });
+  b.set(doc(scol('stock_log')), { itemId: id, name: i.name, changes: ch, reason: val('adj_r'), by: S.user.name, ts: Date.now(), date: today() });
   await b.commit(); closeModal(); toast('Stock updated');
 });
 A.labelForm = id => {
@@ -503,10 +551,10 @@ A.posCheckout = () => run(async () => {
   const lines = c.lines.map(l => ({ itemId: l.itemId, name: l.it.name, size: l.size, qty: l.qty, price: l.price, mrp: num(l.it.mrp), disc: num(l.disc), net: Math.round(l.net * c.ratio * 100) / 100, gst: num(l.it.gst), cost: num(l.it.cost) }));
   const cost = sum(lines, l => l.cost * l.qty);
   const sale = { no: 'INV' + t.replace(/-/g, '').slice(2) + '-' + String(n).padStart(3, '0'), date: t, ts: Date.now(), customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || '', lines, subtotal: c.sub, billDisc: c.bd, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: 'pos', by: S.user.name };
-  const b = writeBatch(db), sref = doc(collection(db, 'sales'));
+  const b = writeBatch(db), sref = doc(scol('sales'));
   b.set(sref, sale);
   c.lines.forEach(l => stockOp(b, l.it, l.size, -l.qty));
-  if (c.pay.due > 0) b.update(doc(db, 'customers', cust.id), { due: increment(c.pay.due) });
+  if (c.pay.due > 0) b.update(sdoc('customers', cust.id), { due: increment(c.pay.due) });
   await b.commit();
   A.posClear();
   modal('✅ Bill Saved — ' + sale.no, `<div class="text-center space-y-3"><div class="text-3xl font-bold text-indigo-700">${money(sale.total)}</div>
@@ -533,7 +581,7 @@ A.custForm = fromPos => modal('New Customer', `<div class="space-y-3"><div><labe
   <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.custSave(${fromPos ? 1 : 0})">Save</button></div>`);
 A.custSave = fromPos => run(async () => {
   const name = val('cu_n').trim(); if (!name) throw new Error('Name required');
-  const r = await addDoc(collection(db, 'customers'), { name, phone: val('cu_p').trim(), address: val('cu_a').trim(), due: 0, createdAt: Date.now() });
+  const r = await addDoc(scol('customers'), { name, phone: val('cu_p').trim(), address: val('cu_a').trim(), due: 0, createdAt: Date.now() });
   if (fromPos) S.pos.cust = r.id; closeModal(); toast('Customer added'); if (fromPos) setTimeout(() => $('#posCart') && ($('#posCart').innerHTML = posCartHTML()), 400);
 });
 
@@ -556,9 +604,9 @@ A.retSave = sid => run(async () => {
   refund = Math.round(refund); const mode = val('rt_m');
   if (mode === 'Adjust Due' && !s.customerId) throw new Error('Bill has no saved customer to adjust due');
   const b = writeBatch(db);
-  b.set(doc(collection(db, 'returns')), { saleId: sid, saleNo: s.no, customerName: s.customerName, lines, refund, mode, note: val('rt_note'), profit: -Math.round((refund - taxPart - costBack) * 100) / 100, date: today(), ts: Date.now(), by: S.user.name });
+  b.set(doc(scol('returns')), { saleId: sid, saleNo: s.no, customerName: s.customerName, lines, refund, mode, note: val('rt_note'), profit: -Math.round((refund - taxPart - costBack) * 100) / 100, date: today(), ts: Date.now(), by: S.user.name });
   lines.forEach(l => { const it = S.items.find(x => x.id === l.itemId); if (it) stockOp(b, it, l.size, l.qty); });
-  if (mode === 'Adjust Due') b.update(doc(db, 'customers', s.customerId), { due: increment(-refund) });
+  if (mode === 'Adjust Due') b.update(sdoc('customers', s.customerId), { due: increment(-refund) });
   await b.commit(); closeModal(); toast('Return processed. Refund ' + money(refund));
 });
 
@@ -570,7 +618,7 @@ const boyName = id => S.users.find(u => u.id === id)?.name || '';
 const priceMismatch = o => o.lines.some(l => { const it = S.items.find(i => i.id === l.itemId); return it && num(it.price) !== num(l.price); });
 PAGES.orders = () => {
   const l = S.orders.filter(o => S.ordF === 'All' || o.status === S.ordF).sort((a, b) => b.ts - a.ts), mg = can('canManageOrders');
-  const html = title('Online Orders', `<a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Shop online: ' + base() + '?view=shop')}">Share Store Link</a><button class="${BG}" onclick="A.copy('shop')">Copy Store Link</button>`) +
+  const html = title('Online Orders', `<a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Shop online: ' + storeLink())}">Share Store Link</a><button class="${BG}" onclick="A.copy('shop')">Copy Store Link</button>`) +
     `<div class="flex flex-wrap gap-1 mb-3">${['All', ...ORD_STATUS].map(s => `<button class="sz ${S.ordF === s ? 'sel' : ''} !py-1.5" onclick="A.ordF('${s}')">${s} (${s === 'All' ? S.orders.length : S.orders.filter(o => o.status === s).length})</button>`).join('')}</div>
     <div class="grid md:grid-cols-2 xl:grid-cols-3 gap-3">${l.map(o => card(`<div class="flex justify-between items-start"><div><div class="font-bold">${esc(o.no)}</div><div class="text-xs text-slate-500">${fdt(o.ts)}</div></div><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div>
     <div class="mt-2 text-sm"><b>${esc(o.customer?.name)}</b> • <a class="text-indigo-600" href="tel:${esc(o.customer?.phone)}">${esc(o.customer?.phone)}</a><br><span class="text-slate-600">${o.type === 'pickup' ? '🏪 Store Pickup' : '🛵 ' + esc(o.customer?.address)}</span>${o.note ? `<br><i class="text-xs">“${esc(o.note)}”</i>` : ''}</div>
@@ -584,8 +632,8 @@ PAGES.orders = () => {
   return { html };
 };
 A.ordF = s => { S.ordF = s; renderPage(); };
-A.ordSt = (id, st) => run(async () => { if (!can('canManageOrders')) throw new Error('No permission'); await updateDoc(doc(db, 'online_orders', id), { status: st, updatedAt: Date.now() }); toast('Order ' + st); });
-A.assign = (id, bid) => run(async () => { await updateDoc(doc(db, 'online_orders', id), { assignedDeliveryBoyId: bid || null, updatedAt: Date.now() }); toast(bid ? 'Assigned to ' + boyName(bid) : 'Unassigned'); });
+A.ordSt = (id, st) => run(async () => { if (!can('canManageOrders')) throw new Error('No permission'); await updateDoc(sdoc('online_orders', id), { status: st, updatedAt: Date.now() }); toast('Order ' + st); });
+A.assign = (id, bid) => run(async () => { await updateDoc(sdoc('online_orders', id), { assignedDeliveryBoyId: bid || null, updatedAt: Date.now() }); toast(bid ? 'Assigned to ' + boyName(bid) : 'Unassigned'); });
 A.delivered = id => {
   const o = S.orders.find(x => x.id === id);
   modal('Mark ' + (o.type === 'pickup' ? 'Picked up' : 'Delivered') + ' — ' + esc(o.no), `<div class="space-y-3"><div class="text-sm">Order total: <b>${money(o.total)}</b></div><div><label class="${LBL}">Amount collected ₹</label><input id="dl_a" type="number" class="${IN}" value="${num(o.total)}"></div>
@@ -594,7 +642,7 @@ A.delivered = id => {
 };
 A.deliveredSave = id => run(async () => {
   const m = val('dl_m');
-  await updateDoc(doc(db, 'online_orders', id), { status: 'Delivered', collected: m === 'Prepaid' ? 0 : num(val('dl_a')), payMode: m, deliveredAt: Date.now(), deliveredDate: today(), needsFinalize: true, updatedAt: Date.now() });
+  await updateDoc(sdoc('online_orders', id), { status: 'Delivered', collected: m === 'Prepaid' ? 0 : num(val('dl_a')), payMode: m, deliveredAt: Date.now(), deliveredDate: today(), needsFinalize: true, updatedAt: Date.now() });
   closeModal(); toast('Marked delivered');
 });
 const fin = new Set();
@@ -603,7 +651,7 @@ function autoFinalize() {
   S.orders.forEach(o => { if (o.status === 'Delivered' && !o.finalized && !fin.has(o.id)) { fin.add(o.id); finalizeOrder(o).catch(e => { fin.delete(o.id); console.error(e); }); } });
 }
 async function finalizeOrder(o) {
-  const ref = doc(db, 'online_orders', o.id), cur = await getDoc(ref);
+  const ref = sdoc('online_orders', o.id), cur = await getDoc(ref);
   if (!cur.exists() || cur.data().finalized) return;
   const b = writeBatch(db); let cost = 0, tax = 0;
   const lines = o.lines.map(l => {
@@ -618,9 +666,9 @@ async function finalizeOrder(o) {
   let custId = '';
   const ph = (o.customer?.phone || '').trim();
   const ex = S.customers.find(c => c.phone && c.phone === ph);
-  if (ex) custId = ex.id; else if (pay.due > 0 || ph) { const cr = doc(collection(db, 'customers')); custId = cr.id; b.set(cr, { name: o.customer?.name || 'Online customer', phone: ph, address: o.customer?.address || '', due: 0, createdAt: Date.now() }); }
-  if (pay.due > 0) b.update(doc(db, 'customers', custId), { due: increment(pay.due) });
-  const sref = doc(collection(db, 'sales'));
+  if (ex) custId = ex.id; else if (pay.due > 0 || ph) { const cr = doc(scol('customers')); custId = cr.id; b.set(cr, { name: o.customer?.name || 'Online customer', phone: ph, address: o.customer?.address || '', due: 0, createdAt: Date.now() }); }
+  if (pay.due > 0) b.update(sdoc('customers', custId), { due: increment(pay.due) });
+  const sref = doc(scol('sales'));
   const date = o.deliveredDate || today();
   b.set(sref, { no: o.no, date, ts: o.deliveredAt || Date.now(), customerId: custId, customerName: o.customer?.name || '', customerPhone: ph, lines, subtotal: num(o.subtotal), billDisc: 0, delivery: num(o.delivery), total, tax: Math.round(tax * 100) / 100, payments: pay, cost, profit: Math.round((total - tax - cost) * 100) / 100, source: 'online', deliveryBoyId: o.assignedDeliveryBoyId || '', by: S.user.name });
   b.update(ref, { finalized: true, saleId: sref.id, needsFinalize: false });
@@ -645,9 +693,9 @@ PAGES.suppliers = () => {
     card(`<div class="mb-2 text-sm">Total payable: <b class="text-red-600">${money(sum(S.suppliers, s => s.balance))}</b></div><div class="scroll-x"><table class="tbl"><thead><tr><th>Supplier</th><th>Phone</th><th>Balance (we owe)</th><th></th></tr></thead><tbody>${S.suppliers.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.phone)}</td><td class="${num(s.balance) > 0 ? 'text-red-600 font-semibold' : ''}">${money(s.balance)}</td><td class="whitespace-nowrap"><button class="${BP}" onclick="A.purForm('${s.id}')">+ Purchase</button> <button class="${BG}" onclick="A.supPayForm('${s.id}')">Pay</button> <button class="${BG}" onclick="A.supLedger('${s.id}')">Ledger</button>${can('canDeleteRecords') ? ` <button class="${BR}" onclick="A.del('suppliers','${s.id}')">🗑</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="text-center py-6 text-slate-400">No suppliers</td></tr>'}</tbody></table></div>`);
   return { html };
 };
-A.del = (col, id) => { if (!can('canDeleteRecords')) return toast('No permission', 'err'); if (confirm('Delete permanently?')) run(async () => { await deleteDoc(doc(db, col, id)); toast('Deleted'); }); };
+A.del = (col, id) => { if (!can('canDeleteRecords')) return toast('No permission', 'err'); if (confirm('Delete permanently?')) run(async () => { await deleteDoc(sdoc(col, id)); toast('Deleted'); }); };
 A.supForm = () => modal('New Supplier', `<div class="space-y-3"><div><label class="${LBL}">Name *</label><input id="su_n" class="${IN}"></div><div><label class="${LBL}">Phone</label><input id="su_p" class="${IN}"></div><div><label class="${LBL}">Opening balance owed ₹</label><input id="su_b" type="number" class="${IN}" value="0"></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.supSave()">Save</button></div>`);
-A.supSave = () => run(async () => { const n = val('su_n').trim(); if (!n) throw new Error('Name required'); await addDoc(collection(db, 'suppliers'), { name: n, phone: val('su_p'), balance: num(val('su_b')), createdAt: Date.now() }); closeModal(); toast('Supplier added'); });
+A.supSave = () => run(async () => { const n = val('su_n').trim(); if (!n) throw new Error('Name required'); await addDoc(scol('suppliers'), { name: n, phone: val('su_p'), balance: num(val('su_b')), createdAt: Date.now() }); closeModal(); toast('Supplier added'); });
 let purLines = [];
 A.purForm = sid => {
   purLines = [{ itemId: '', size: 'M', qty: 1, cost: 0 }];
@@ -669,13 +717,13 @@ A.purRm = (sid, i) => { const r = keepPaid(); purLines.splice(i, 1); if (!purLin
 A.purSave = sid => run(async () => {
   const ls = purLines.filter(l => l.itemId && l.qty > 0); if (!ls.length) throw new Error('Add at least one item');
   const total = sum(ls, l => l.qty * l.cost), paid = Math.min(total, num(val('pu_paid'))), b = writeBatch(db);
-  b.set(doc(collection(db, 'purchases')), { supplierId: sid, supplierName: S.suppliers.find(s => s.id === sid).name, lines: ls.map(l => ({ ...l, name: S.items.find(i => i.id === l.itemId)?.name })), total, paid, payMode: val('pu_m'), date: today(), ts: Date.now(), by: S.user.name });
-  ls.forEach(l => { const it = S.items.find(i => i.id === l.itemId); stockOp(b, it, l.size, l.qty); if (l.cost > 0) b.update(doc(db, 'items', it.id), { cost: l.cost }); });
-  b.update(doc(db, 'suppliers', sid), { balance: increment(total - paid) });
+  b.set(doc(scol('purchases')), { supplierId: sid, supplierName: S.suppliers.find(s => s.id === sid).name, lines: ls.map(l => ({ ...l, name: S.items.find(i => i.id === l.itemId)?.name })), total, paid, payMode: val('pu_m'), date: today(), ts: Date.now(), by: S.user.name });
+  ls.forEach(l => { const it = S.items.find(i => i.id === l.itemId); stockOp(b, it, l.size, l.qty); if (l.cost > 0) b.update(sdoc('items', it.id), { cost: l.cost }); });
+  b.update(sdoc('suppliers', sid), { balance: increment(total - paid) });
   await b.commit(); closeModal(); toast('Purchase saved, stock & cost updated');
 });
 A.supPayForm = sid => modal('Pay Supplier', `<div class="space-y-3"><div><label class="${LBL}">Amount ₹</label><input id="sp_a" type="number" class="${IN}"></div><div><label class="${LBL}">Mode</label><select id="sp_m" class="${IN}"><option>Cash</option><option>UPI</option><option>Card</option></select></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.supPaySave('${sid}')">Save</button></div>`);
-A.supPaySave = sid => run(async () => { const a = num(val('sp_a')); if (a <= 0) throw new Error('Enter amount'); const b = writeBatch(db); b.set(doc(collection(db, 'supplier_payments')), { supplierId: sid, amount: a, mode: val('sp_m'), date: today(), ts: Date.now() }); b.update(doc(db, 'suppliers', sid), { balance: increment(-a) }); await b.commit(); closeModal(); toast('Payment recorded'); });
+A.supPaySave = sid => run(async () => { const a = num(val('sp_a')); if (a <= 0) throw new Error('Enter amount'); const b = writeBatch(db); b.set(doc(scol('supplier_payments')), { supplierId: sid, amount: a, mode: val('sp_m'), date: today(), ts: Date.now() }); b.update(sdoc('suppliers', sid), { balance: increment(-a) }); await b.commit(); closeModal(); toast('Payment recorded'); });
 A.supLedger = sid => {
   const cost = can('canViewCostPrice');
   const e = [...S.purchases.filter(p => p.supplierId === sid).map(p => ({ ts: p.ts, t: 'Purchase' + (cost ? ' (' + p.lines.map(l => `${esc(l.name)} ${l.size}×${l.qty}`).join(', ') + ')' : ''), dr: p.total, cr: p.paid })), ...S.supPays.filter(p => p.supplierId === sid).map(p => ({ ts: p.ts, t: 'Payment (' + p.mode + ')', dr: 0, cr: p.amount }))].sort((a, b) => a.ts - b.ts);
@@ -698,7 +746,7 @@ A.collectForm = id => { const c = S.customers.find(x => x.id === id); modal('Col
 A.collectSave = id => run(async () => {
   if (!can('canCollectDue')) throw new Error('No permission'); const c = S.customers.find(x => x.id === id), a = num(val('cd_a'));
   if (a <= 0 || a > num(c.due)) throw new Error('Amount must be between 1 and ' + c.due);
-  const b = writeBatch(db); b.set(doc(collection(db, 'dues_payments')), { customerId: id, name: c.name, amount: a, mode: val('cd_m'), date: today(), ts: Date.now(), by: S.user.name }); b.update(doc(db, 'customers', id), { due: increment(-a) }); await b.commit(); closeModal(); toast('Collected ' + money(a));
+  const b = writeBatch(db); b.set(doc(scol('dues_payments')), { customerId: id, name: c.name, amount: a, mode: val('cd_m'), date: today(), ts: Date.now(), by: S.user.name }); b.update(sdoc('customers', id), { due: increment(-a) }); await b.commit(); closeModal(); toast('Collected ' + money(a));
 });
 A.custHist = id => {
   const c = S.customers.find(x => x.id === id);
@@ -731,9 +779,9 @@ PAGES.expenses = () => {
 A.expTab = t => { S.expTab = t; renderPage(); };
 A.cashDate = d => { S.cashDate = d || today(); renderPage(); };
 A.expForm = () => modal('Add Expense', `<div class="space-y-3"><div><label class="${LBL}">Title *</label><input id="ex_t" class="${IN}" placeholder="Tea, electricity, rent, packing..."></div><div class="grid grid-cols-2 gap-3"><div><label class="${LBL}">Amount ₹ *</label><input id="ex_a" type="number" class="${IN}"></div><div><label class="${LBL}">Mode</label><select id="ex_m" class="${IN}"><option>Cash</option><option>UPI</option><option>Card</option></select></div><div><label class="${LBL}">Category</label><select id="ex_c" class="${IN}"><option>Rent</option><option>Salary</option><option>Electricity</option><option>Transport</option><option>Packing</option><option>Food/Tea</option><option>Other</option></select></div><div><label class="${LBL}">Date</label><input id="ex_d" type="date" class="${IN}" value="${today()}"></div></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.expSave()">Save</button></div>`);
-A.expSave = () => run(async () => { if (!can('canManageExpenses')) throw new Error('No permission'); const a = num(val('ex_a')); if (!val('ex_t').trim() || a <= 0) throw new Error('Title and amount required'); await addDoc(collection(db, 'expenses'), { title: val('ex_t').trim(), amount: a, mode: val('ex_m'), category: val('ex_c'), date: val('ex_d') || today(), ts: Date.now(), by: S.user.name }); closeModal(); toast('Expense saved'); });
+A.expSave = () => run(async () => { if (!can('canManageExpenses')) throw new Error('No permission'); const a = num(val('ex_a')); if (!val('ex_t').trim() || a <= 0) throw new Error('Title and amount required'); await addDoc(scol('expenses'), { title: val('ex_t').trim(), amount: a, mode: val('ex_m'), category: val('ex_c'), date: val('ex_d') || today(), ts: Date.now(), by: S.user.name }); closeModal(); toast('Expense saved'); });
 A.openingForm = () => modal('Opening Cash — ' + S.cashDate, `<label class="${LBL}">Opening cash ₹</label><input id="oc" type="number" class="${IN}" value="${openingCash(S.cashDate)}"><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.openingSave()">Save</button></div>`);
-A.openingSave = () => run(async () => { await setDoc(doc(db, 'cash', S.cashDate), { opening: num(val('oc')) }); closeModal(); toast('Saved'); });
+A.openingSave = () => run(async () => { await setDoc(sdoc('cash', S.cashDate), { opening: num(val('oc')) }); closeModal(); toast('Saved'); });
 
 /* ===================== 17. REPORTS ===================== */
 function reportData() {
@@ -796,32 +844,32 @@ A.userSave = id => run(async () => {
   const d = { name, phone: val('u_p').trim(), role: val('u_r'), active: chk('u_a'), permissions };
   if (id) {
     const u = S.users.find(x => x.id === id), b = writeBatch(db);
-    b.update(doc(db, 'users', id), d); b.update(doc(db, 'login_index', u.loginId), { active: d.active }); await b.commit();
+    b.update(sdoc('users', id), d); b.update(doc(db, 'login_index', u.loginId), { active: d.active }); await b.commit();
   } else {
     const lid = val('u_l').trim().toLowerCase().replace(/[^a-z0-9._-]/g, ''), pw = val('u_pw');
     if (!lid) throw new Error('Login ID required (letters, numbers, . _ -)'); if (pw.length < 6) throw new Error('Password must be at least 6 characters');
     if ((await getDoc(doc(db, 'login_index', lid))).exists()) throw new Error('Login ID already exists');
-    const authUid = await createAuthAccount(lid, 1, pw), uref = doc(collection(db, 'users')), b = writeBatch(db);
-    b.set(uref, { ...d, loginId: lid, authUid, ver: 1, createdAt: Date.now() }); b.set(doc(db, 'uid_map', authUid), { userId: uref.id }); b.set(doc(db, 'login_index', lid), { userId: uref.id, ver: 1, active: d.active });
+    const authUid = await createAuthAccount(lid, 1, pw), uref = doc(scol('users')), b = writeBatch(db);
+    b.set(uref, { ...d, loginId: lid, authUid, ver: 1, createdAt: Date.now() }); b.set(doc(db, 'uid_map', authUid), { userId: uref.id, storeId: SID }); b.set(doc(db, 'login_index', lid), { userId: uref.id, storeId: SID, ver: 1, active: d.active });
     await b.commit();
   }
   closeModal(); toast('User saved');
 });
-A.userToggle = id => run(async () => { const u = S.users.find(x => x.id === id), b = writeBatch(db); b.update(doc(db, 'users', id), { active: !u.active }); b.update(doc(db, 'login_index', u.loginId), { active: !u.active }); await b.commit(); toast(u.active ? 'Deactivated' : 'Activated'); });
+A.userToggle = id => run(async () => { const u = S.users.find(x => x.id === id), b = writeBatch(db); b.update(sdoc('users', id), { active: !u.active }); b.update(doc(db, 'login_index', u.loginId), { active: !u.active }); await b.commit(); toast(u.active ? 'Deactivated' : 'Activated'); });
 A.pwForm = id => modal('Reset Password', `<label class="${LBL}">New password (min 6)</label><input id="np" class="${IN}"><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.pwSave('${id}')">Reset</button></div>`);
 A.pwSave = id => run(async () => {
   const pw = val('np'); if (pw.length < 6) throw new Error('Min 6 characters');
   const u = S.users.find(x => x.id === id), ver = num(u.ver) + 1, authUid = await createAuthAccount(u.loginId, ver, pw), b = writeBatch(db);
-  b.set(doc(db, 'uid_map', authUid), { userId: id }); b.delete(doc(db, 'uid_map', u.authUid)); b.update(doc(db, 'users', id), { authUid, ver }); b.update(doc(db, 'login_index', u.loginId), { ver });
+  b.set(doc(db, 'uid_map', authUid), { userId: id, storeId: SID }); b.delete(doc(db, 'uid_map', u.authUid)); b.update(sdoc('users', id), { authUid, ver }); b.update(doc(db, 'login_index', u.loginId), { ver });
   await b.commit(); closeModal(); toast('Password reset. Old password no longer works.');
 });
-A.userDel = id => { if (!confirm('Delete this user? They will lose access immediately.')) return; run(async () => { const u = S.users.find(x => x.id === id), b = writeBatch(db); b.delete(doc(db, 'users', id)); b.delete(doc(db, 'uid_map', u.authUid)); b.delete(doc(db, 'login_index', u.loginId)); await b.commit(); toast('User deleted'); }); };
+A.userDel = id => { if (!confirm('Delete this user? They will lose access immediately.')) return; run(async () => { const u = S.users.find(x => x.id === id), b = writeBatch(db); b.delete(sdoc('users', id)); b.delete(doc(db, 'uid_map', u.authUid)); b.delete(doc(db, 'login_index', u.loginId)); await b.commit(); toast('User deleted'); }); };
 
 /* ===================== 19. STORE SETTINGS & BACKUP ===================== */
 PAGES.settings = () => {
   const s = S.settings, f = (id, l, v, t = 'text') => `<div><label class="${LBL}">${l}</label><input id="${id}" type="${t}" class="${IN}" value="${esc(v)}"></div>`;
   return {
-    html: title('Store Settings & Client Handover') + linksCard() + card(`<div class="grid md:grid-cols-2 gap-3">
+    html: title('Store Settings & Client Handover') + linksCard() + licenseCard() + card(`<div class="grid md:grid-cols-2 gap-3">
     ${f('s_name', 'Store Name', s.storeName)}${f('s_tag', 'Tagline', s.tagline)}${f('s_addr', 'Address', s.address)}${f('s_ph', 'Phone', s.phone)}${f('s_em', 'Email', s.email)}${f('s_gst', 'GSTIN / License No.', s.gstin)}
     ${f('s_dc', 'Online Delivery Charge ₹', s.deliveryCharge, 'number')}${f('s_fd', 'Free Delivery above ₹ (0 = never)', s.freeDelivery, 'number')}${f('s_wa', 'WhatsApp number for orders (with country code)', s.whatsapp)}${f('s_ls', 'Low-stock alert threshold', s.lowStock, 'number')}
     <div><label class="${LBL}">Default invoice format</label><select id="s_fmt" class="${IN}"><option value="thermal" ${s.invoiceFormat === 'thermal' ? 'selected' : ''}>Thermal 80mm</option><option value="a4" ${s.invoiceFormat === 'a4' ? 'selected' : ''}>A4</option></select></div>
@@ -833,14 +881,14 @@ PAGES.settings = () => {
 };
 A.setSave = () => run(async () => {
   const d = { storeName: val('s_name').trim() || 'My Garment Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), pickup: chk('s_pk'), footer: val('s_ft') };
-  await setDoc(doc(db, 'meta', 'settings'), d);
-  await setDoc(doc(db, 'store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp });
+  await setDoc(sdoc('meta', 'settings'), d);
+  await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp });
   toast('Settings saved & store updated');
 });
 const COLS = ['items', 'customers', 'suppliers', 'sales', 'returns', 'purchases', 'expenses', 'online_orders', 'dues_payments', 'supplier_payments', 'cash', 'stock_log', 'users'];
 A.backupJson = () => run(async () => {
   const out = { exportedAt: new Date().toISOString(), settings: S.settings };
-  for (const c of COLS) out[c] = (await getDocs(collection(db, c))).docs.map(d => ({ _id: d.id, ...d.data() }));
+  for (const c of COLS) out[c] = (await getDocs(scol(c))).docs.map(d => ({ _id: d.id, ...d.data() }));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' })); a.download = 'store-backup-' + today() + '.json'; a.click(); toast('Backup downloaded');
 });
 A.backupCsv = k => {
@@ -869,20 +917,32 @@ function renderDelivery() {
   <div class="p-3 max-w-xl mx-auto space-y-3"><div class="grid grid-cols-3 gap-2 text-center"><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-xl font-bold text-sky-600">${active.length}</div><div class="text-xs text-slate-500">Pending</div></div><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-xl font-bold text-emerald-600">${dt.length}</div><div class="text-xs text-slate-500">Delivered today</div></div><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-lg font-bold text-indigo-700">${money(sum(dt.filter(o => o.payMode === 'Cash'), o => o.collected))}</div><div class="text-xs text-slate-500">Cash today</div></div></div>
   <h3 class="font-bold pt-2">Active Orders</h3>${active.map(oc).join('') || '<div class="text-center text-slate-400 py-6">No active orders</div>'}<h3 class="font-bold pt-2">History</h3>${done.slice(0, 30).map(oc).join('') || '<div class="text-center text-slate-400">—</div>'}</div></div>`;
 }
-A.dStart = id => run(async () => { await updateDoc(doc(db, 'online_orders', id), { status: 'Out for Delivery', updatedAt: Date.now() }); toast('Marked out for delivery'); });
+A.dStart = id => run(async () => { await updateDoc(sdoc('online_orders', id), { status: 'Out for Delivery', updatedAt: Date.now() }); toast('Marked out for delivery'); });
 A.dDone = id => { const o = S.orders.find(x => x.id === id); modal('Delivered — ' + esc(o.no), `<div class="space-y-3"><div><label class="${LBL}">Amount collected ₹</label><input id="dd_a" type="number" class="${IN}" value="${num(o.total)}"></div><div><label class="${LBL}">Payment mode</label><select id="dd_m" class="${IN}"><option>Cash</option><option>UPI</option><option>Card</option><option value="Prepaid">Already paid (₹0)</option></select></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BGR}" onclick="A.dDoneSave('${id}')">Confirm</button></div>`); };
-A.dDoneSave = id => run(async () => { const m = val('dd_m'); await updateDoc(doc(db, 'online_orders', id), { status: 'Delivered', collected: m === 'Prepaid' ? 0 : num(val('dd_a')), payMode: m, deliveredAt: Date.now(), deliveredDate: today(), needsFinalize: true, updatedAt: Date.now() }); closeModal(); toast('Delivery recorded'); });
+A.dDoneSave = id => run(async () => { const m = val('dd_m'); await updateDoc(sdoc('online_orders', id), { status: 'Delivered', collected: m === 'Prepaid' ? 0 : num(val('dd_a')), payMode: m, deliveredAt: Date.now(), deliveredDate: today(), needsFinalize: true, updatedAt: Date.now() }); closeModal(); toast('Delivery recorded'); });
 A.dFail = id => modal('Failed / Returned', `<label class="${LBL}">Reason</label><textarea id="df_n" rows="3" class="${IN}" placeholder="Customer not reachable, refused, wrong address..."></textarea><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BR}" onclick="A.dFailSave('${id}')">Confirm</button></div>`);
-A.dFailSave = id => run(async () => { await updateDoc(doc(db, 'online_orders', id), { status: 'Failed/Returned', deliveryNote: val('df_n'), updatedAt: Date.now() }); closeModal(); toast('Marked failed/returned'); });
+A.dFailSave = id => run(async () => { await updateDoc(sdoc('online_orders', id), { status: 'Failed/Returned', deliveryNote: val('df_n'), updatedAt: Date.now() }); closeModal(); toast('Marked failed/returned'); });
 
 /* ===================== 21. CUSTOMER STOREFRONT ===================== */
-const SH = { items: [], st: { storeName: S.settings.storeName, deliveryCharge: 50, freeDelivery: 0, pickup: true, whatsapp: '' }, cat: '', q: '', sel: {}, cart: [] };
-try { SH.cart = JSON.parse(localStorage.getItem('shopCart') || '[]'); } catch (e) { }
-const saveCart = () => { try { localStorage.setItem('shopCart', JSON.stringify(SH.cart)); } catch (e) { } };
+const SH = { items: [], st: { storeName: 'Online Store', deliveryCharge: 50, freeDelivery: 0, pickup: true, whatsapp: '' }, cat: '', q: '', sel: {}, cart: [], blocked: null, subs: [] };
+try { SH.cart = JSON.parse(localStorage.getItem('shopCart_' + SID) || '[]'); } catch (e) { }
+const saveCart = () => { try { localStorage.setItem('shopCart_' + SID, JSON.stringify(SH.cart)); } catch (e) { } };
+function shopOff(t, m) { SH.blocked = { t, m }; SH.subs.forEach(f => f()); SH.subs = []; renderShop(); }
 function startShop() {
+  if (!SID) return shopOff('Invalid store link', 'Please ask the shop for their correct online store link.');
   renderShop();
-  onSnapshot(collection(db, 'store_items'), s => { SH.items = s.docs.map(d => ({ id: d.id, ...d.data() })); shopRefresh(); }, e => toast('Could not load catalog: ' + e.message, 'err'));
-  onSnapshot(doc(db, 'store_public', 'settings'), d => { if (d.exists()) { SH.st = { ...SH.st, ...d.data() }; document.title = SH.st.storeName; } renderShop(); }, () => { });
+  // public directory entry decides whether this store is open (active + not expired)
+  onSnapshot(doc(db, 'store_directory', SID), d => {
+    if (!d.exists()) return shopOff('Store not found', 'This store link is not valid.');
+    const x = d.data(); SH.st.storeName = x.storeName || SH.st.storeName; document.title = SH.st.storeName;
+    if (x.status !== 'active' || num(x.expiryMs) < Date.now()) return shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.');
+    if (SH.blocked || !SH.subs.length) { SH.blocked = null; startShopData(); renderShop(); }
+  }, () => shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.'));
+}
+function startShopData() {
+  SH.subs.forEach(f => f()); SH.subs = [];
+  SH.subs.push(onSnapshot(scol('store_items'), s => { SH.items = s.docs.map(d => ({ id: d.id, ...d.data() })); shopRefresh(); }, e => e.code === 'permission-denied' ? shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.') : toast('Could not load catalog: ' + e.message, 'err')));
+  SH.subs.push(onSnapshot(sdoc('store_public', 'settings'), d => { if (d.exists()) { SH.st = { ...SH.st, ...d.data() }; document.title = SH.st.storeName; } renderShop(); }, () => { }));
 }
 const shStock = (it, s) => num(it?.sizeStock?.[s]);
 function shopRefresh() { const g = $('#shGrid'); if (g) { g.innerHTML = shopGrid(); } const c = $('#shCnt'); if (c) c.textContent = SH.cart.reduce((a, l) => a + l.qty, 0); const cc = $('#shCats'); if (cc) cc.innerHTML = shopCats(); }
@@ -898,6 +958,7 @@ function shopGrid() {
 }
 function renderShop() {
   const st = SH.st;
+  if (SH.blocked) { $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="bg-white rounded-2xl shadow p-8 max-w-md text-center"><div class="text-5xl">🏬</div><h1 class="text-xl font-bold mt-3">${esc(SH.blocked.t)}</h1><p class="text-sm text-slate-500 mt-2">${esc(SH.blocked.m)}</p></div></div>`; return; }
   $('#app').innerHTML = `<div class="min-h-screen pb-16"><header class="bg-white shadow-sm sticky top-0 z-30"><div class="max-w-6xl mx-auto px-3 py-3 flex items-center gap-3"><div class="min-w-0"><div class="font-bold text-lg truncate">${esc(st.storeName)}</div><div class="text-xs text-slate-500 truncate">${esc(st.tagline || '')}</div></div>
   <input class="${IN} flex-1 max-w-md ml-auto" placeholder="🔍 Search clothes" value="${esc(SH.q)}" oninput="A.shQ(this.value)"><button class="${BP} relative" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div>
   <div id="shCats" class="max-w-6xl mx-auto px-3 pb-2 flex gap-2 overflow-x-auto">${shopCats()}</div></header>
@@ -938,11 +999,282 @@ A.shPlace = () => run(async () => {
   const { lines } = cartCalc(); if (!lines.length) throw new Error('Cart is empty');
   lines.forEach(l => { if (shStock(l.it, l.size) < l.qty) throw new Error(`${l.it.name} (${sizeLabel(l.size)}) is no longer available in that quantity`); });
   const t = shTotals(type), no = 'ON' + dkey().replace(/-/g, '').slice(2) + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, qty: l.qty, price: num(l.it.price), mrp: num(l.it.mrp) })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', date: today(), ts: Date.now() };
-  await addDoc(collection(db, 'online_orders'), order);
+  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, qty: l.qty, price: num(l.it.price), mrp: num(l.it.mrp) })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', date: today(), ts: Date.now(), storeId: SID };
+  await addDoc(scol('online_orders'), order);
   try { localStorage.setItem('shopCust', JSON.stringify({ n: name, p: phone, a: addr })); } catch (e) { }
   SH.cart = []; saveCart(); shopRefresh();
   const msg = `New order ${no}\n${order.lines.map(l => `${l.name} (${sizeLabel(l.size)}) x${l.qty}`).join('\n')}\nTotal: ${money(t.total)}\n${type === 'pickup' ? 'Store pickup' : 'Deliver to: ' + addr}\nName: ${name}, Ph: ${phone}`;
   modal('🎉 Order Placed!', `<div class="text-center space-y-3"><div class="text-lg">Your order number</div><div class="text-2xl font-bold text-indigo-700">${esc(no)}</div><div>Total ${money(t.total)} • ${type === 'pickup' ? 'Pickup from store' : 'Home delivery'}</div><div class="text-sm text-slate-500">We will confirm your order shortly.</div>
   ${SH.st.whatsapp ? `<a class="${BGR} inline-block" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}?text=${encodeURIComponent(msg)}">Send order on WhatsApp</a>` : ''}<div><button class="${BG}" onclick="A.closeModal()">Continue shopping</button></div></div>`);
 });
+
+/* =====================================================================
+   22. LICENSE • SUBSCRIPTION • ACCESS CONTROL • SUPER ADMIN PANEL
+   ===================================================================== */
+const shellName = () => S.store ? S.settings.storeName : 'Software Admin Panel';
+
+/* ---- subscription watcher: live store doc + timer so expiry is caught even without a Firestore change ---- */
+function watchStore() {
+  unsubs.push(onSnapshot(doc(db, 'stores', SID), d => {
+    if (!d.exists()) { toast('Invalid or Blocked License - Contact Support', 'err'); signOut(auth); return; }
+    S.store = { id: d.id, ...d.data() };
+    storeTick(true);
+  }, e => console.warn('store', e.message)));
+  subTimer = setInterval(() => storeTick(false), 30000);
+}
+function storeTick(fromSnap) {
+  if (!S.store) return;
+  const key = subState(S.store) + '|' + !!S.store.activated;
+  if (key !== lastKey) { lastKey = key; enterStore(); } else if (fromSnap) refresh();
+}
+/* decides what this login may see: activation -> blocked -> expired(locked) -> full app */
+function enterStore() {
+  dunsubs.forEach(f => f()); dunsubs = []; S.loaded = {};
+  const st = S.store ? subState(S.store) : 'none';
+  S.lock = S.store && st !== 'active' ? st : null;
+  if (S.store && !S.isSuper) {
+    if (!S.store.activated && S.user.isOwner) return renderActivation();
+    if (st === 'blocked') return renderBlocked();
+    if (st === 'expired') return renderExpired();
+  }
+  if (S.store && !S.lock) startApp(); else renderShell();   // Super Admin without a store (or with a locked store) gets only the Admin panel
+}
+
+/* ---- lock / activation screens ---- */
+function lockShell(inner) {
+  $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-indigo-600 to-slate-800"><div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6">${inner}</div></div>`;
+}
+const supportBtn = (txt = 'Hi, I need help with my license.') => PAYMENT.supportWhatsapp ? `<a class="${BGR} inline-block mt-4" target="_blank" href="${wa(PAYMENT.supportWhatsapp, txt + (S.store ? ' Store: ' + S.store.storeName + ', License: ' + S.store.licenseId : ''))}">💬 Contact Support</a>` : '';
+function renderBlocked() {
+  lockShell(`<div class="text-center"><div class="text-5xl">🚫</div><h1 class="text-xl font-bold mt-2">Invalid or Blocked License - Contact Support</h1><p class="text-sm text-slate-500 mt-2">${esc(S.store?.storeName || '')}</p>${supportBtn()}<button class="${BG} w-full mt-4" onclick="A.logout()">Logout</button></div>`);
+}
+function renderExpired() {
+  const s = S.store;
+  lockShell(`<div class="text-center mb-4"><div class="text-5xl">⏳</div><h1 class="text-xl font-bold mt-2">Subscription Expired / Renew Plan</h1><p class="text-sm text-slate-500">${esc(s.storeName)} • expired on ${esc(s.expiryDate)}</p></div>
+  ${S.user.isOwner ? renewHTML() : '<p class="text-sm text-center text-slate-600">Dashboard, billing, stock and orders are locked. Please ask the shop owner to renew the subscription.</p>'}
+  <button class="${BG} w-full mt-4" onclick="A.logout()">Logout</button>`);
+}
+function renderActivation() {
+  lockShell(`<div class="text-center mb-4"><div class="text-4xl">🔑</div><h1 class="text-xl font-bold mt-1">Activate Your License</h1><p class="text-sm text-slate-500 mt-1">${esc(S.store.storeName)} • ${esc(S.store.ownerEmail)}</p></div>
+  <form onsubmit="event.preventDefault();A.activate()" class="space-y-3"><div><label class="${LBL}">License ID * (given by your software provider)</label><input id="act_id" class="${IN} uppercase" placeholder="RB-2026-XXXX" autocomplete="off" required></div><button class="${BP} w-full py-3">Verify &amp; Activate</button></form>
+  <button class="${BG} w-full mt-3" onclick="A.logout()">Logout</button>`);
+}
+A.activate = () => run(async () => {
+  const id = val('act_id').trim().toUpperCase();
+  if (id !== String(S.store.licenseId).toUpperCase()) throw new Error('Invalid License ID for this email');
+  // binds the license to this email + this Firebase account (rules only allow this once, with a matching licenseProof)
+  await updateDoc(doc(db, 'stores', SID), { activated: true, ownerUid: auth.currentUser.uid, activatedAt: Date.now(), licenseProof: S.store.licenseId });
+  toast('License activated ✔');
+});
+const lockNotice = () => card(`<div class="text-center py-8"><div class="text-5xl">🔒</div><div class="text-lg font-bold mt-2">${S.lock === 'blocked' ? 'Invalid or Blocked License - Contact Support' : 'Subscription Expired / Renew Plan'}</div><p class="text-sm text-slate-500 mt-1">Your own store modules are locked. Renew or unblock it from the customers list in the Admin panel.</p></div>`);
+const subBanner = () => {
+  if (!S.store || S.lock || !S.user || S.user.isDelivery) return '';
+  const d = daysLeft(S.store); if (d > REMIND_DAYS) return '';
+  return `<div class="bg-amber-50 border border-amber-300 text-amber-800 rounded-xl p-3 mb-4 flex flex-wrap items-center justify-between gap-2 text-sm"><span>⏰ Subscription expires in <b>${d}</b> day${d === 1 ? '' : 's'} (${esc(S.store.expiryDate)}). Renew to avoid interruption.</span>${isOwner() ? `<button class="${BP}" onclick="A.renewForm()">Renew Now</button>` : ''}</div>`;
+};
+
+/* ---- customer: license info card (read-only) ---- */
+const licenseCard = () => {
+  const s = S.store; if (!s) return '';
+  const st = subState(s);
+  return card(`<div class="font-semibold mb-3">🔑 License &amp; Subscription <span class="text-xs font-normal text-slate-500">(read-only — managed by your software provider)</span></div>
+  <div class="grid md:grid-cols-2 gap-3 text-sm">${[['License ID', s.licenseId], ['Store ID', s.storeId], ['Login Email', s.ownerEmail], ['Phone / WhatsApp', s.phoneNumber], ['Plan', s.planName], ['Started', s.startDate], ['Expires', s.expiryDate + (st === 'active' ? ' (' + daysLeft(s) + ' days left)' : '')], ['Status', st.toUpperCase()]].map(([k, v]) => `<div><div class="text-xs text-slate-500">${k}</div><div class="font-semibold break-all">${esc(v)}</div></div>`).join('')}
+  <div class="md:col-span-2"><div class="text-xs text-slate-500">Customer Online Store Link</div><div class="break-all text-indigo-700">${esc(storeLink())}</div></div></div>
+  <div class="mt-3 flex flex-wrap gap-2"><button class="${BP}" onclick="A.renewForm()">Renew / Upgrade Plan</button><button class="${BG}" onclick="A.copy('shop')">Copy Store Link</button></div>`, 'mb-4');
+};
+
+/* ---- renew / payment flow (manual UPI/QR/bank now; payment-gateway ready) ---- */
+function renewHTML() {
+  const s = S.store, P = PAYMENT, pl = PLANS.filter(p => p.price > 0);
+  return `<div class="space-y-3 text-sm">
+    <div class="bg-slate-50 rounded-lg p-3">License ID: <b>${esc(s.licenseId)}</b><br>Current plan: ${esc(s.planName)} • Expiry: <b>${esc(s.expiryDate)}</b></div>
+    <div class="font-semibold">Choose a plan</div>
+    <div class="grid grid-cols-2 gap-2">${pl.map((p, i) => `<label class="border rounded-lg p-3 cursor-pointer block"><input type="radio" name="rn_plan" value="${esc(p.name)}" ${i === 0 ? 'checked' : ''}> <b>${esc(p.name)}</b><div class="text-xs text-slate-500">${p.days} days</div><div class="font-bold text-indigo-700">${money(p.price)}</div></label>`).join('')}</div>
+    <div class="border rounded-lg p-3 space-y-1"><div class="font-semibold">Payment instructions</div>
+      ${P.upiId ? `<div>UPI ID: <b>${esc(P.upiId)}</b> <button class="${BG} !py-0.5" data-v="${esc(P.upiId)}" onclick="A.cpv(this.dataset.v)">Copy</button></div>` : ''}
+      ${P.qrImage ? `<img src="${esc(P.qrImage)}" class="w-40 h-40 object-contain border rounded">` : ''}
+      ${P.bankInfo ? `<div class="whitespace-pre-line">${esc(P.bankInfo)}</div>` : ''}
+      ${!P.upiId && !P.qrImage && !P.bankInfo ? '<div class="text-amber-600">Payment details are not set up yet — please contact support.</div>' : ''}
+      <div class="text-xs text-slate-600">Write your License ID <b>${esc(s.licenseId)}</b> in the payment note / remarks, then submit the transaction reference below.</div></div>
+    <div><label class="${LBL}">Payment reference / UTR / Transaction ID *</label><input id="rn_ref" class="${IN}"></div>
+    <button class="${BP} w-full py-3" onclick="A.renewSubmit()">Submit Payment Details</button>
+    ${P.gateway.enabled ? `<button class="${BGR} w-full py-3" onclick="A.payGateway()">💳 Pay Online (${esc(P.gateway.provider)})</button>` : ''}
+    ${P.supportWhatsapp ? `<a class="${BG} block text-center" target="_blank" href="${wa(P.supportWhatsapp, `Hi, I want to renew my plan. Store: ${s.storeName}, License ID: ${s.licenseId}`)}">💬 Contact Support on WhatsApp</a>` : ''}</div>`;
+}
+A.renewForm = () => { if (!isOwner() || !S.store) return toast('Owner only', 'err'); modal('Renew Subscription', renewHTML()); };
+A.renewSubmit = () => run(async () => {
+  const name = document.querySelector('input[name=rn_plan]:checked')?.value, ref = val('rn_ref').trim(), p = PLANS.find(x => x.name === name);
+  if (!p) throw new Error('Select a plan'); if (!ref) throw new Error('Enter the payment reference / transaction ID');
+  await addDoc(collection(db, 'renewal_requests'), { storeId: SID, licenseId: S.store.licenseId, storeName: S.store.storeName, ownerEmail: S.store.ownerEmail, phoneNumber: S.store.phoneNumber, planName: p.name, days: p.days, amount: p.price, refNo: ref, status: 'pending', ts: Date.now() });
+  closeModal(); toast('Payment details submitted. Your plan will be renewed after verification.', 'info');
+});
+/* ---- PAYMENT GATEWAY HOOK (Razorpay / Cashfree) — future integration point ----
+   1) set PAYMENT.gateway.enabled = true  2) implement payWithGateway(plan): create the order on YOUR server (Cloud Function),
+   open the gateway checkout, and let the SERVER (payment webhook) extend stores/{storeId}.expiryDate / expiryMs / status.
+   Never extend a subscription from the browser. Until then the manual UPI / QR / bank flow above is used. */
+async function payWithGateway(plan) { throw new Error('Online payment gateway is not enabled yet'); }
+A.payGateway = () => run(async () => { const p = PLANS.find(x => x.name === document.querySelector('input[name=rn_plan]:checked')?.value); if (!p) throw new Error('Select a plan'); await payWithGateway(p); });
+A.cpv = copyVal;
+
+/* ---- Super Admin: live lists ---- */
+const expSent = new Set();
+function startSuper() {
+  unsubs.push(onSnapshot(collection(db, 'stores'), snap => { S.stores = snap.docs.map(d => ({ id: d.id, ...d.data() })); autoExpire(); S.loaded.stores = true; refresh(); }, e => toast('Could not load customers: ' + e.message, 'err')));
+  unsubs.push(onSnapshot(collection(db, 'renewal_requests'), snap => { S.renewReqs = snap.docs.map(d => ({ id: d.id, ...d.data() })); refresh(); }, e => console.warn('renewals', e.message)));
+}
+function autoExpire() {   // keeps the stored status + public directory in sync once the date has passed
+  S.stores.forEach(s => {
+    if (s.status === 'active' && num(s.expiryMs) < Date.now() && !expSent.has(s.id)) {
+      expSent.add(s.id);
+      const b = writeBatch(db); b.update(doc(db, 'stores', s.id), { status: 'expired' }); b.set(doc(db, 'store_directory', s.id), { status: 'expired' }, { merge: true });
+      b.commit().catch(e => { expSent.delete(s.id); console.warn(e); });
+    }
+  });
+}
+
+/* ---- Super Admin: page ---- */
+const admList = () => { const q = S.adm.q.toLowerCase().trim(); return S.stores.filter(s => !q || [s.storeName, s.ownerName, s.ownerEmail, s.phoneNumber, s.licenseId, s.storeId].join(' ').toLowerCase().includes(q)).sort((a, b) => num(b.createdAt) - num(a.createdAt)); };
+function admRows(l) {
+  return l.map(s => {
+    const st = subState(s);
+    return `<tr><td><b>${esc(s.storeName)}</b><div class="text-xs text-slate-500">${esc(s.storeId)}</div></td><td>${esc(s.ownerName)}</td><td class="break-all">${esc(s.ownerEmail)}</td><td>${esc(s.phoneNumber)}</td>
+    <td class="font-mono text-xs">${esc(s.licenseId)}<div class="${s.activated ? 'text-emerald-600' : 'text-slate-400'}">${s.activated ? '✔ activated' : 'not activated yet'}</div></td>
+    <td><div class="text-xs break-all max-w-[190px] text-indigo-700">${esc(storeLink(s.id))}</div><button class="${BG} !py-0.5 mt-1" data-v="${esc(storeLink(s.id))}" onclick="A.cpv(this.dataset.v)">Copy</button></td>
+    <td>${esc(s.planName)}</td><td class="whitespace-nowrap">${esc(s.expiryDate)}${st === 'active' ? `<div class="text-xs ${daysLeft(s) <= 7 ? 'text-amber-600' : 'text-slate-400'}">${daysLeft(s)} day(s) left</div>` : ''}</td><td>${stateChip(st)}</td>
+    <td class="whitespace-nowrap"><button class="${BP}" onclick="A.admRenew('${s.id}')">Renew</button> <button class="${BG}" onclick="A.admEdit('${s.id}')">Edit</button> <button class="${BG}" onclick="A.admInfo('${s.id}')">Share</button> <button class="${st === 'blocked' ? BGR : BR}" onclick="A.admBlock('${s.id}')">${st === 'blocked' ? 'Unblock' : 'Block'}</button></td></tr>`;
+  }).join('') || '<tr><td colspan="10" class="text-center text-slate-400 py-8">No customers found</td></tr>';
+}
+PAGES.admin = () => {
+  const cnt = k => S.stores.filter(s => subState(s) === k).length, soon = S.stores.filter(s => subState(s) === 'active' && daysLeft(s) <= 7).length;
+  const pend = S.renewReqs.filter(r => r.status === 'pending').sort((a, b) => b.ts - a.ts);
+  const html = title('🛡 Admin / Subscription Management', `<button class="${BP}" onclick="A.admForm()">+ Add New Customer / Give Subscription</button>`) +
+    `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">${stat('Total Customers', S.stores.length)}${stat('Active', cnt('active'), 'text-emerald-600', soon + ' expiring within 7 days')}${stat('Expired', cnt('expired'), 'text-amber-600')}${stat('Blocked', cnt('blocked'), 'text-red-600')}</div>` +
+    (pend.length ? card(`<div class="font-semibold mb-2">💳 Pending Renewal Requests (${pend.length})</div><div class="space-y-2">${pend.map(r => `<div class="flex flex-wrap items-center justify-between gap-2 border rounded-lg p-2 text-sm"><div><b>${esc(r.storeName)}</b> • ${esc(r.planName)} • ${money(r.amount)}<div class="text-xs text-slate-500">Ref: ${esc(r.refNo)} • ${esc(r.licenseId)} • ${fdt(r.ts)}</div></div><div class="flex gap-2"><button class="${BGR}" onclick="A.admRenew('${esc(r.storeId)}','${r.id}')">Approve &amp; Renew</button><button class="${BG}" onclick="A.reqDismiss('${r.id}')">Dismiss</button></div></div>`).join('')}</div>`, 'mb-4') : '') +
+    card(`<input class="${IN} md:w-96 mb-3" placeholder="🔍 Search name / phone / email / License ID" value="${esc(S.adm.q)}" oninput="A.admQ(this.value)">
+    <div class="scroll-x"><table class="tbl"><thead><tr><th>Store</th><th>Customer</th><th>Email</th><th>Phone</th><th>License ID</th><th>Online Store Link</th><th>Plan</th><th>Expiry</th><th>Status</th><th></th></tr></thead><tbody id="admBody">${admRows(admList())}</tbody></table></div>`);
+  return { html };
+};
+A.admQ = v => { S.adm.q = v; $('#admBody').innerHTML = admRows(admList()); };
+A.reqDismiss = id => run(async () => { await updateDoc(doc(db, 'renewal_requests', id), { status: 'rejected' }); toast('Request dismissed'); });
+A.admPlan = (v, id) => { const p = PLANS.find(x => x.name === v); if (p && $('#' + id)) $('#' + id).value = p.days; };
+const payOpts = cur => ['Paid', 'Pending', 'Free / Trial'].map(o => `<option ${o === cur ? 'selected' : ''}>${o}</option>`).join('');
+
+/* ---- Super Admin: add customer / give subscription ---- */
+async function createOwnerAccount(email, pw) {
+  let sec; try { sec = getApp('secondary'); } catch (e) { sec = initializeApp(firebaseConfig, 'secondary'); }
+  const a = getAuth(sec), cred = await createUserWithEmailAndPassword(a, email, pw);
+  await signOut(a); return cred.user.uid;
+}
+A.admForm = () => {
+  if (!S.isSuper) return toast('Super Admin only', 'err');
+  modal('Add New Customer / Give Subscription', `<div class="grid grid-cols-2 gap-3">
+    <div><label class="${LBL}">Customer Name (Owner) *</label><input id="ad_on" class="${IN}"></div>
+    <div><label class="${LBL}">Store Name *</label><input id="ad_sn" class="${IN}"></div>
+    <div><label class="${LBL}">Owner Email (login) *</label><input id="ad_em" type="email" class="${IN}"></div>
+    <div><label class="${LBL}">Phone / WhatsApp Number *</label><input id="ad_ph" type="tel" class="${IN}"></div>
+    <div><label class="${LBL}">Subscription Plan</label><select id="ad_pl" class="${IN}" onchange="A.admPlan(this.value,'ad_d')">${PLANS.map(p => `<option>${esc(p.name)}</option>`).join('')}</select></div>
+    <div><label class="${LBL}">Validity (days)</label><input id="ad_d" type="number" min="1" class="${IN}" value="${PLANS[0].days}"></div>
+    <div><label class="${LBL}">Login Password (auto-generated, editable)</label><input id="ad_pw" class="${IN}" value="${genPw()}"></div>
+    <div><label class="${LBL}">Payment Status</label><select id="ad_ps" class="${IN}">${payOpts('Paid')}</select></div>
+    <div class="col-span-2"><label class="${LBL}">Payment Note (optional)</label><input id="ad_pn" class="${IN}" placeholder="Paid via UPI / Cash, Transaction ID..."></div></div>
+    <p class="text-xs text-slate-500 mt-2">On submit: a unique License ID + Store ID + Online Store Link are created and the subscription is set Active. A login account is created for the email (if it does not already exist).</p>
+    <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.admSave()">Create &amp; Activate</button></div>`, true);
+};
+A.admSave = () => run(async () => {
+  if (!S.isSuper) throw new Error('Super Admin only');
+  const ownerName = val('ad_on').trim(), storeName = val('ad_sn').trim(), email = val('ad_em').trim().toLowerCase(), phone = val('ad_ph').trim(), planName = val('ad_pl'), days = Math.floor(num(val('ad_d'))), pw = val('ad_pw');
+  if (!ownerName || !storeName) throw new Error('Customer name and store name are required');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.endsWith('@' + STAFF_DOMAIN)) throw new Error('Enter a valid owner email');
+  if (!/^\+?\d[\d\s-]{8,14}$/.test(phone)) throw new Error('Enter a valid phone / WhatsApp number');
+  if (days < 1) throw new Error('Validity must be at least 1 day');
+  if (S.stores.some(x => x.ownerEmail === email)) throw new Error('A license already exists for this email — use Renew / Edit');
+  const isMe = email === SUPER_ADMIN_EMAIL;
+  if (!isMe && pw.length < 6) throw new Error('Password must be at least 6 characters');
+  let licenseId; do { licenseId = 'RB-' + new Date().getFullYear() + '-' + (1000 + Math.floor(Math.random() * 9000)); } while (S.stores.some(x => x.licenseId === licenseId));
+  let storeId; do { storeId = slugify(storeName) + '-' + rndStr(4); } while (S.stores.some(x => x.id === storeId));
+  let note = '', ownerUid = '';
+  if (isMe) { ownerUid = auth.currentUser.uid; note = 'self'; }
+  else { try { ownerUid = await createOwnerAccount(email, pw); note = 'created'; } catch (e) { if (String(e.code || '').includes('email-already-in-use')) note = 'existing'; else throw e; } }
+  const start = today(), expiry = addDays(start, days), wph = phone.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1');
+  const store = { licenseId, storeId, storeSlug: storeId, storeName, ownerName, ownerEmail: email, phoneNumber: phone, planName, startDate: start, expiryDate: expiry, expiryMs: expMs(expiry), status: 'active', paymentStatus: val('ad_ps'), paymentNote: val('ad_pn').trim(), activated: isMe, ownerUid, createdAt: Date.now() };
+  const b = writeBatch(db);
+  b.set(doc(db, 'stores', storeId), store);
+  b.set(doc(db, 'store_directory', storeId), { storeId, storeName, status: 'active', expiryMs: store.expiryMs });
+  b.set(doc(db, 'stores', storeId, 'meta', 'settings'), { ...DEF_SETTINGS, storeName, phone, email, whatsapp: wph });
+  b.set(doc(db, 'stores', storeId, 'store_public', 'settings'), { storeName, tagline: '', address: '', phone, deliveryCharge: DEF_SETTINGS.deliveryCharge, freeDelivery: DEF_SETTINGS.freeDelivery, pickup: true, whatsapp: wph });
+  await b.commit();
+  S.stores.push({ id: storeId, ...store });
+  modal('✅ Customer Created', summaryHTML({ id: storeId, ...store }, note === 'created' ? pw : '', note));
+});
+const shareText = (s, pw, note) => ['*Garment Store ERP — Account Ready* ✅', 'Store: ' + s.storeName, 'License ID: ' + s.licenseId, 'Login Email: ' + s.ownerEmail, pw ? 'Password: ' + pw : (note === 'existing' ? 'Password: (use your existing password)' : null), 'Login Link: ' + base(), 'Online Store Link: ' + storeLink(s.id), 'Plan: ' + s.planName, 'Valid Till: ' + s.expiryDate].filter(Boolean).join('\n');
+function summaryHTML(s, pw, note) {
+  const rows = [['License ID', s.licenseId], ['Login Email', s.ownerEmail], ...(pw ? [['Login Password (shown only now)', pw]] : []), ['Online Store Link', storeLink(s.id)], ['Valid Till (' + s.planName + ')', s.expiryDate]], txt = shareText(s, pw, note);
+  return `<div class="space-y-2"><div class="text-center"><div class="font-bold text-lg">${esc(s.storeName)}</div><div class="text-sm text-slate-500">${esc(s.ownerName)} • ${esc(s.phoneNumber)}</div></div>
+  ${rows.map(([k, v]) => `<div class="flex items-center gap-2 border rounded-lg p-2"><div class="min-w-0 flex-1"><div class="text-xs text-slate-500">${esc(k)}</div><div class="font-semibold break-all text-sm">${esc(v)}</div></div><button class="${BG}" data-v="${esc(v)}" onclick="A.cpv(this.dataset.v)">Copy</button></div>`).join('')}
+  ${note === 'existing' ? '<div class="text-xs text-amber-700 bg-amber-50 rounded-lg p-2">A login for this email already existed, so its password was NOT changed. The customer must use their existing password (or Firebase “Forgot password”). They still must verify the License ID on first login.</div>' : ''}
+  ${note === 'self' ? '<div class="text-xs text-slate-500">This is your own email — log in with your normal password. Your license is already activated.</div>' : ''}
+  <div class="flex flex-wrap gap-2 pt-2"><button class="${BP}" data-v="${esc(txt)}" onclick="A.cpv(this.dataset.v)">Copy All</button><a class="${BGR}" target="_blank" href="${wa(s.phoneNumber, txt)}">WhatsApp Share</a><button class="${BG}" onclick="A.closeModal()">Close</button></div></div>`;
+}
+A.admInfo = id => { const s = S.stores.find(x => x.id === id); if (s) modal('Share — ' + esc(s.storeName), summaryHTML(s, '', 'info')); };
+
+/* ---- Super Admin: renew / edit / block ---- */
+A.admRenew = (id, reqId) => {
+  const s = S.stores.find(x => x.id === id); if (!s) return;
+  const rq = reqId ? S.renewReqs.find(x => x.id === reqId) : null; S.renewReqId = reqId || '';
+  const p = PLANS.find(x => x.name === (rq?.planName || s.planName)) || PLANS[1], st = subState(s), from = num(s.expiryMs) > Date.now() ? s.expiryDate : today();
+  modal('Renew — ' + esc(s.storeName), `<div class="text-sm mb-3">Current expiry: <b>${esc(s.expiryDate)}</b> ${stateChip(st)}<br><span class="text-xs text-slate-500">New days are added after ${esc(from)}${num(s.expiryMs) > Date.now() ? ' (remaining days are kept)' : ' (already expired — counted from today)'}.</span></div>
+  ${rq ? `<div class="bg-indigo-50 rounded-lg p-2 text-sm mb-3">Customer submitted: <b>${esc(rq.planName)}</b> • ${money(rq.amount)} • Ref: <b>${esc(rq.refNo)}</b></div>` : ''}
+  <div class="grid grid-cols-2 gap-3"><div><label class="${LBL}">Plan</label><select id="rw_pl" class="${IN}" onchange="A.admPlan(this.value,'rw_d')">${PLANS.map(x => `<option ${x.name === p.name ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+  <div><label class="${LBL}">Add days</label><input id="rw_d" type="number" min="1" class="${IN}" value="${p.days}"></div>
+  <div><label class="${LBL}">Payment Status</label><select id="rw_ps" class="${IN}">${payOpts('Paid')}</select></div>
+  <div><label class="${LBL}">Payment Note</label><input id="rw_pn" class="${IN}" value="${esc(rq ? 'Ref: ' + rq.refNo : '')}"></div></div>
+  <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.admRenewSave('${id}')">Renew</button></div>`);
+};
+A.admRenewSave = id => run(async () => {
+  if (!S.isSuper) throw new Error('Super Admin only');
+  const s = S.stores.find(x => x.id === id), days = Math.floor(num(val('rw_d'))); if (days < 1) throw new Error('Days must be at least 1');
+  const wasLive = num(s.expiryMs) > Date.now(), exp = addDays(wasLive ? s.expiryDate : today(), days), status = s.status === 'blocked' ? 'blocked' : 'active';
+  const upd = { planName: val('rw_pl'), expiryDate: exp, expiryMs: expMs(exp), status, paymentStatus: val('rw_ps'), paymentNote: val('rw_pn').trim(), lastRenewedAt: Date.now() };
+  if (!wasLive) upd.startDate = today();
+  const b = writeBatch(db);
+  b.update(doc(db, 'stores', id), upd); b.set(doc(db, 'store_directory', id), { storeId: id, storeName: s.storeName, status, expiryMs: upd.expiryMs }, { merge: true });
+  if (S.renewReqId) b.update(doc(db, 'renewal_requests', S.renewReqId), { status: 'approved', approvedAt: Date.now() });
+  await b.commit(); expSent.delete(id); S.renewReqId = ''; closeModal(); toast('Renewed till ' + exp);
+});
+A.admEdit = id => {
+  const s = S.stores.find(x => x.id === id); if (!s) return;
+  modal('Edit — ' + esc(s.storeName), `<div class="grid grid-cols-2 gap-3">
+    <div><label class="${LBL}">Customer Name *</label><input id="ed_on" class="${IN}" value="${esc(s.ownerName)}"></div>
+    <div><label class="${LBL}">Store Name *</label><input id="ed_sn" class="${IN}" value="${esc(s.storeName)}"></div>
+    <div><label class="${LBL}">Owner Email (bound to license)</label><input class="${IN} bg-slate-100" value="${esc(s.ownerEmail)}" disabled></div>
+    <div><label class="${LBL}">Phone / WhatsApp *</label><input id="ed_ph" class="${IN}" value="${esc(s.phoneNumber)}"></div>
+    <div><label class="${LBL}">Plan</label><select id="ed_pl" class="${IN}">${[...new Set([...PLANS.map(p => p.name), s.planName])].map(n => `<option ${n === s.planName ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+    <div><label class="${LBL}">Expiry Date</label><input id="ed_ex" type="date" class="${IN}" value="${esc(s.expiryDate)}"></div>
+    <div><label class="${LBL}">Status</label><select id="ed_st" class="${IN}">${['active', 'expired', 'blocked'].map(o => `<option ${o === s.status ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
+    <div><label class="${LBL}">Payment Status</label><select id="ed_ps" class="${IN}">${payOpts(s.paymentStatus)}</select></div>
+    <div class="col-span-2"><label class="${LBL}">Payment Note</label><input id="ed_pn" class="${IN}" value="${esc(s.paymentNote)}"></div>
+    <label class="col-span-2 flex items-center gap-2 text-sm"><input id="ed_rs" type="checkbox"> Reset activation (customer must verify the License ID again — use if their login account was recreated)</label></div>
+    <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.admEditSave('${id}')">Save</button></div>`, true);
+};
+A.admEditSave = id => run(async () => {
+  if (!S.isSuper) throw new Error('Super Admin only');
+  const ownerName = val('ed_on').trim(), storeName = val('ed_sn').trim(), phone = val('ed_ph').trim(), ex = val('ed_ex'), status = val('ed_st');
+  if (!ownerName || !storeName || !phone || !ex) throw new Error('Name, store name, phone and expiry date are required');
+  const upd = { ownerName, storeName, phoneNumber: phone, planName: val('ed_pl'), expiryDate: ex, expiryMs: expMs(ex), status, paymentStatus: val('ed_ps'), paymentNote: val('ed_pn').trim() };
+  if (chk('ed_rs')) { upd.activated = false; upd.ownerUid = ''; }
+  const b = writeBatch(db);
+  b.update(doc(db, 'stores', id), upd); b.set(doc(db, 'store_directory', id), { storeId: id, storeName, status, expiryMs: upd.expiryMs }, { merge: true });
+  await b.commit(); expSent.delete(id); closeModal(); toast('Customer updated');
+});
+A.admBlock = id => {
+  const s = S.stores.find(x => x.id === id), blocked = s.status === 'blocked';
+  if (!confirm((blocked ? 'Unblock ' : 'Block ') + s.storeName + '?' + (blocked ? '' : '\nThey will be locked out of the app and their online store will show "Temporarily Unavailable".'))) return;
+  run(async () => {
+    const status = blocked ? 'active' : 'blocked', b = writeBatch(db);
+    b.update(doc(db, 'stores', id), { status }); b.set(doc(db, 'store_directory', id), { status }, { merge: true });
+    await b.commit(); expSent.delete(id); toast(blocked ? 'Unblocked' : 'Blocked');
+  });
+};
+
+/* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
+if (view === 'shop') startShop(); else { onAuthStateChanged(auth, handleUser); }

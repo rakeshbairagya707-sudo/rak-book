@@ -1,0 +1,184 @@
+rules_version = '2';
+// =====================================================================
+//  Garment Store ERP — Firestore Security Rules (multi-store, subscription-aware)
+//  Paste into: Firebase Console -> Firestore Database -> Rules -> Publish
+//
+//  Data layout
+//    stores/{storeId}                       license + subscription record (Super Admin writes)
+//    stores/{storeId}/<items|customers|sales|online_orders|users|...>   ONE shop's private data
+//    store_directory/{storeId}              public: name + status + expiry (decides if the online store is open)
+//    uid_map/{authUid}, login_index/{loginId}   staff login lookup (carry storeId)
+//    renewal_requests/{id}                  payment details submitted by customers
+//
+//  Isolation: every shop rule below is evaluated against ITS OWN storeId only, so one shop can never
+//  read or write another shop's data. Writes also stop automatically when the subscription is
+//  expired / blocked (server-side, not just in the UI).
+// =====================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------- helpers ----------------
+    function superEmail() { return 'rakeshbairagya707@gmail.com'; }   // <-- must equal OWNER_EMAIL in app.js (lower-case)
+    function signedIn() { return request.auth != null && 'email' in request.auth.token; }
+    function authEmail() { return request.auth.token.email.lower(); }
+    function isSuper() { return signedIn() && authEmail() == superEmail(); }
+
+    function storeDoc(sid) { return get(/databases/$(database)/documents/stores/$(sid)).data; }
+    // shop owner = the email bound to the license AND the Firebase account that activated it
+    function ownerOk(sid) {
+      return signedIn() && storeDoc(sid).ownerEmail == authEmail()
+             && storeDoc(sid).activated == true && storeDoc(sid).ownerUid == request.auth.uid;
+    }
+    // subscription is active and not past its expiry
+    function live(sid) { return storeDoc(sid).status == 'active' && storeDoc(sid).expiryMs > request.time.toMillis(); }
+
+    // staff / delivery boy of this store (looked up through uid_map)
+    function myMap() { return get(/databases/$(database)/documents/uid_map/$(request.auth.uid)).data; }
+    function staffUser(sid) { return get(/databases/$(database)/documents/stores/$(sid)/users/$(myMap().userId)).data; }
+    function isStaff(sid) {
+      return signedIn() && exists(/databases/$(database)/documents/uid_map/$(request.auth.uid))
+             && myMap().storeId == sid && staffUser(sid).active == true;
+    }
+    function isDelivery(sid) { return staffUser(sid).role == 'Delivery Boy'; }
+    function staffMember(sid) { return isStaff(sid) && !isDelivery(sid); }
+    function hasPerm(sid, k) { return staffUser(sid).permissions.get(k, false) == true; }
+
+    // owner, or a (non-delivery) staff member of the SAME store — only while the subscription is live
+    function member(sid)        { return live(sid) && (ownerOk(sid) || staffMember(sid)); }
+    function can1(sid, a)       { return live(sid) && (ownerOk(sid) || (staffMember(sid) && hasPerm(sid, a))); }
+    function can2(sid, a, b)    { return live(sid) && (ownerOk(sid) || (staffMember(sid) && (hasPerm(sid, a) || hasPerm(sid, b)))); }
+    function can3(sid, a, b, c) { return live(sid) && (ownerOk(sid) || (staffMember(sid) && (hasPerm(sid, a) || hasPerm(sid, b) || hasPerm(sid, c)))); }
+    function can4(sid, a, b, c, d) { return live(sid) && (ownerOk(sid) || (staffMember(sid) && (hasPerm(sid, a) || hasPerm(sid, b) || hasPerm(sid, c) || hasPerm(sid, d)))); }
+    function ownerLive(sid)     { return live(sid) && ownerOk(sid); }
+
+    // ---------------- public directory (online store open/closed) ----------------
+    match /store_directory/{sid} {
+      allow read: if true;
+      allow write: if isSuper();
+    }
+
+    // ---------------- renewal payment submissions ----------------
+    match /renewal_requests/{id} {
+      allow create: if ownerOk(request.resource.data.storeId) && request.resource.data.status == 'pending';
+      allow read, update, delete: if isSuper();
+    }
+
+    // ---------------- staff login lookup ----------------
+    match /uid_map/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if ownerLive(request.resource.data.storeId);
+      allow delete: if ownerOk(resource.data.storeId);
+    }
+    match /login_index/{lid} {
+      allow get: if true;                                   // needed before the staff member signs in
+      allow create: if ownerLive(request.resource.data.storeId);
+      allow update: if ownerOk(resource.data.storeId) && request.resource.data.storeId == resource.data.storeId;
+      allow delete: if ownerOk(resource.data.storeId);
+    }
+
+    // ---------------- stores (license + subscription) ----------------
+    match /stores/{sid} {
+      allow read: if isSuper()
+                  || (signedIn() && resource.data.ownerEmail == authEmail())
+                  || isStaff(sid);
+      allow create, delete: if isSuper();
+      // Super Admin: anything. Owner: ONLY the one-time license activation (needs the matching license id).
+      allow update: if isSuper()
+                    || (signedIn() && resource.data.ownerEmail == authEmail()
+                        && resource.data.activated != true
+                        && request.resource.data.licenseProof == resource.data.licenseId
+                        && request.resource.data.ownerUid == request.auth.uid
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activated', 'ownerUid', 'activatedAt', 'licenseProof']));
+
+      // ----- per-shop data (every rule is tied to {sid}) -----
+      match /meta/{d} {
+        allow read: if member(sid);
+        allow write: if isSuper() || ownerLive(sid);
+      }
+      match /store_public/{d} {                              // public storefront settings (only while the store is live)
+        allow read: if live(sid);
+        allow write: if isSuper() || ownerLive(sid);
+      }
+      match /store_items/{id} {                              // public storefront catalog (only while the store is live)
+        allow read: if live(sid);
+        allow write: if can4(sid, 'canCreateEditStock', 'canCreateBill', 'canManageOrders', 'canDeleteRecords');
+      }
+      match /items/{id} {
+        allow read: if member(sid);
+        allow create: if can1(sid, 'canCreateEditStock');
+        allow update: if can4(sid, 'canCreateEditStock', 'canCreateBill', 'canManageOrders', 'canViewSuppliers');
+        allow delete: if can1(sid, 'canDeleteRecords');
+      }
+      match /customers/{id} {
+        allow read: if member(sid);
+        allow create, update: if can3(sid, 'canCreateBill', 'canCollectDue', 'canManageOrders');
+        allow delete: if can1(sid, 'canDeleteRecords');
+      }
+      match /suppliers/{id} {
+        allow read: if can2(sid, 'canViewSuppliers', 'canCreateEditStock');
+        allow create: if can2(sid, 'canCreateEditStock', 'canViewSuppliers');
+        allow update: if can1(sid, 'canViewSuppliers');
+        allow delete: if can1(sid, 'canDeleteRecords');
+      }
+      match /sales/{id} {
+        allow read: if member(sid);
+        allow create: if can2(sid, 'canCreateBill', 'canManageOrders');
+        allow update, delete: if ownerLive(sid);
+      }
+      match /returns/{id} {
+        allow read: if member(sid);
+        allow create: if can1(sid, 'canCreateBill');
+        allow update, delete: if ownerLive(sid);
+      }
+      match /purchases/{id} {
+        allow read: if member(sid);
+        allow create: if can2(sid, 'canViewSuppliers', 'canCreateEditStock');
+        allow update, delete: if ownerLive(sid);
+      }
+      match /expenses/{id} {
+        allow read: if member(sid);
+        allow create: if can1(sid, 'canManageExpenses');
+        allow delete: if can1(sid, 'canDeleteRecords');
+        allow update: if ownerLive(sid);
+      }
+      match /dues_payments/{id} {
+        allow read: if member(sid);
+        allow create: if can1(sid, 'canCollectDue');
+        allow update, delete: if ownerLive(sid);
+      }
+      match /supplier_payments/{id} {
+        allow read: if member(sid);
+        allow create: if can1(sid, 'canViewSuppliers');
+        allow update, delete: if ownerLive(sid);
+      }
+      match /cash/{d} {
+        allow read: if member(sid);
+        allow write: if can1(sid, 'canManageExpenses');
+      }
+      match /stock_log/{id} {
+        allow read: if ownerLive(sid);
+        allow create: if can1(sid, 'canCreateEditStock');
+      }
+      match /users/{uid} {
+        allow read: if member(sid) || (signedIn() && resource.data.authUid == request.auth.uid);   // second part = a user reading their own profile at login
+        allow write: if ownerLive(sid);
+      }
+      match /online_orders/{id} {
+        // owner / staff with order permissions, or the delivery boy the order is assigned to
+        allow read: if can2(sid, 'canViewOrders', 'canManageOrders')
+                    || (live(sid) && isStaff(sid) && isDelivery(sid) && resource.data.assignedDeliveryBoyId == myMap().userId);
+        // customers place orders from the public store link (only while that store is live)
+        allow create: if live(sid)
+                      && request.resource.data.status == 'Pending' && request.resource.data.source == 'online'
+                      && request.resource.data.lines is list && request.resource.data.total is number
+                      && !('finalized' in request.resource.data) && !('assignedDeliveryBoyId' in request.resource.data);
+        allow update: if can1(sid, 'canManageOrders')
+                      || (live(sid) && isStaff(sid) && isDelivery(sid)
+                          && resource.data.assignedDeliveryBoyId == myMap().userId
+                          && request.resource.data.assignedDeliveryBoyId == resource.data.assignedDeliveryBoyId
+                          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'deliveryNote', 'collected', 'payMode', 'deliveredAt', 'deliveredDate', 'needsFinalize', 'updatedAt']));
+        allow delete: if ownerLive(sid);
+      }
+    }
+  }
+}
