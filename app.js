@@ -15,7 +15,7 @@ const firebaseConfig = {
   messagingSenderId: "542668047376",
   appId: "1:542668047376:web:c2a255a4180e65b2c3f695"
 };
-const OWNER_EMAIL = "owner@example.com";        // the Firebase Email/Password account of the shop owner (must match Firestore rules)
+const OWNER_EMAIL = "rakeshbairagya707@gmail.com";        // the Firebase Email/Password account of the shop owner (must match Firestore rules)
 const STAFF_DOMAIN = "staff.garmentpos.app";    // internal fake-email domain used for Login-ID based staff accounts
 
 const app = initializeApp(firebaseConfig);
