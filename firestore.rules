@@ -9,6 +9,9 @@ rules_version = '2';
 //    store_directory/{storeId}              public: name + status + expiry (decides if the online store is open)
 //    uid_map/{authUid}, login_index/{loginId}   staff login lookup (carry storeId)
 //    renewal_requests/{id}                  payment details submitted by customers
+//    plans/{id}                             subscription plans + feature ticks (Super Admin writes)
+//    admin_config/{doc}                     WhatsApp / OTP API key (Super Admin ONLY)
+//    public_config/{doc}                    public relay URL, automation switches, payment info
 //
 //  Isolation: every shop rule below is evaluated against ITS OWN storeId only, so one shop can never
 //  read or write another shop's data. Writes also stop automatically when the subscription is
@@ -40,7 +43,11 @@ service cloud.firestore {
              && myMap().storeId == sid && staffUser(sid).active == true;
     }
     function isDelivery(sid) { return staffUser(sid).role == 'Delivery Boy'; }
-    function staffMember(sid) { return isStaff(sid) && !isDelivery(sid); }
+    // plan switches (stores created before plans existed have no 'features' map -> everything stays on)
+    function featureOn(sid, k) { return storeDoc(sid).get('features', {'staff': true, 'online': true, 'whatsapp': true}).get(k, false) == true; }
+    function onlineOn(sid) { return featureOn(sid, 'online'); }
+    // non-delivery staff only work while the plan includes Multi-Staff Management
+    function staffMember(sid) { return isStaff(sid) && !isDelivery(sid) && featureOn(sid, 'staff'); }
     function hasPerm(sid, k) { return staffUser(sid).permissions.get(k, false) == true; }
 
     // owner, or a (non-delivery) staff member of the SAME store — only while the subscription is live
@@ -50,6 +57,23 @@ service cloud.firestore {
     function can3(sid, a, b, c) { return live(sid) && (ownerOk(sid) || (staffMember(sid) && (hasPerm(sid, a) || hasPerm(sid, b) || hasPerm(sid, c)))); }
     function can4(sid, a, b, c, d) { return live(sid) && (ownerOk(sid) || (staffMember(sid) && (hasPerm(sid, a) || hasPerm(sid, b) || hasPerm(sid, c) || hasPerm(sid, d)))); }
     function ownerLive(sid)     { return live(sid) && ownerOk(sid); }
+
+    // ---------------- subscription plans (Super Admin edits, any signed-in user may read) ----------------
+    match /plans/{id} {
+      allow read: if signedIn();
+      allow write: if isSuper();
+    }
+
+    // ---------------- secrets: WhatsApp / OTP API key etc. (Super Admin ONLY) ----------------
+    match /admin_config/{d} {
+      allow read, write: if isSuper();
+    }
+
+    // ---------------- public, non-secret config (relay URL + automation switches, payment / support info) ----------------
+    match /public_config/{d} {
+      allow read: if true;
+      allow write: if isSuper();
+    }
 
     // ---------------- public directory (online store open/closed) ----------------
     match /store_directory/{sid} {
@@ -96,11 +120,11 @@ service cloud.firestore {
         allow write: if isSuper() || ownerLive(sid);
       }
       match /store_public/{d} {                              // public storefront settings (only while the store is live)
-        allow read: if live(sid);
+        allow read: if live(sid) && onlineOn(sid);
         allow write: if isSuper() || ownerLive(sid);
       }
       match /store_items/{id} {                              // public storefront catalog (only while the store is live)
-        allow read: if live(sid);
+        allow read: if live(sid) && onlineOn(sid);
         allow write: if can4(sid, 'canCreateEditStock', 'canCreateBill', 'canManageOrders', 'canDeleteRecords');
       }
       match /items/{id} {
@@ -166,9 +190,12 @@ service cloud.firestore {
       match /online_orders/{id} {
         // owner / staff with order permissions, or the delivery boy the order is assigned to
         allow read: if can2(sid, 'canViewOrders', 'canManageOrders')
-                    || (live(sid) && isStaff(sid) && isDelivery(sid) && resource.data.assignedDeliveryBoyId == myMap().userId);
+                    || (live(sid) && isStaff(sid) && isDelivery(sid) && resource.data.assignedDeliveryBoyId == myMap().userId)
+                    // online-store buyer verified by mobile OTP: custom token carries the 'buyerPhone' claim (last 10 digits) -> only that buyer's orders
+                    || (live(sid) && request.auth != null && request.auth.token.get('buyerPhone', '') != ''
+                        && resource.data.get('buyerPhone', '') == request.auth.token.get('buyerPhone', ''));
         // customers place orders from the public store link (only while that store is live)
-        allow create: if live(sid)
+        allow create: if live(sid) && onlineOn(sid)
                       && request.resource.data.status == 'Pending' && request.resource.data.source == 'online'
                       && request.resource.data.lines is list && request.resource.data.total is number
                       && !('finalized' in request.resource.data) && !('assignedDeliveryBoyId' in request.resource.data);
