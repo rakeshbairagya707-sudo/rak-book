@@ -117,7 +117,7 @@ function copyVal(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : 
 const LS = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v === null || v === undefined ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
 const DEF_PS = { paper: '', header: '', footer: 'Thank You! Visit Again', autoPrint: true, bcMode: 'die', bcSize: '50x25', bcCw: 50, bcCh: 25, bcCols: 2, bcGapH: 2, bcGapV: 2, bcMT: 8, bcML: 8, bcA4Cols: 3, bcFields: { store: true, name: true, variant: true, code: true, mrp: true, price: true } };
 let PS = { ...DEF_PS, ...LS.get('printSettings', {}) }; PS.bcFields = { ...DEF_PS.bcFields, ...(PS.bcFields || {}) };
-const VIEW = { sno: true, img: true, mrp: true, sell: true, disc: true, ...LS.get('posView', {}) };   // POS "Display" tick marks
+const VIEW = { sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false, ...LS.get('posView', {}) };   // POS "Display" tick marks
 const normPaper = f => ({ thermal: '80', '80': '80', '58': '58', a4: 'a4', a5: 'a5' }[String(f).toLowerCase()] || '80');
 const paperSize = () => normPaper(PS.paper || S.settings.invoiceFormat);
 const paperOpts = cur => [['58', '58mm Thermal'], ['80', '80mm Thermal'], ['a4', 'A4'], ['a5', 'A5']].map(([v, l]) => `<option value="${v}" ${normPaper(cur) === v ? 'selected' : ''}>${l}</option>`).join('');
@@ -188,7 +188,7 @@ const DEF_SETTINGS = { storeName: 'My Garment Store', tagline: '', address: '', 
 const S = {
   user: null, page: 'dashboard', settings: { ...DEF_SETTINGS }, loaded: {},
   items: [], customers: [], suppliers: [], sales: [], returns: [], purchases: [], expenses: [], orders: [], users: [], duePays: [], supPays: [], cash: {},
-  pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, showProfit: false, colOpen: false }, bc: null,
+  pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, showProfit: false, colOpen: false, charges: [] }, bc: null,
   inv: { q: '', cat: '' }, ordF: 'Pending', expTab: 'exp', cashDate: today(), dueQ: '', userF: 'all',
   rep: { tab: 'sales', from: addDays(today(), -30), to: today() },
   chart: null,
@@ -198,7 +198,7 @@ const A = window.A = {};
 const params = new URLSearchParams(location.search);
 const storeParam = (params.get('store') || params.get('shop') || '').trim();      // ?store=STORE_ID  (or ?shop=slug)
 const view = params.get('view') || (storeParam ? 'shop' : 'admin');
-if (view === 'shop') SID = storeParam;
+if (view === 'shop' || view === 'receipt') SID = storeParam;
 let unsubs = [], dunsubs = [], subTimer, lastKey = '';            // unsubs = session listeners, dunsubs = store-data listeners
 
 /* ===================== 5. BOOT ===================== */
@@ -835,13 +835,30 @@ const pf = v => parseFloat(String(v ?? '').replace(/[^0-9.\-]/g, '')) || 0;
 const thumbImg = (src, cls = 'w-10 h-10') => src ? `<img src="${esc(src)}" class="${cls} rounded-lg object-cover flex-shrink-0" onerror="this.style.display='none'">` : `<div class="${cls} rounded-lg bg-slate-100 flex items-center justify-center flex-shrink-0">👕</div>`;
 
 PAGES.pos = () => {
+  const c = posCalc();
   const html = title('POS Billing', `<button class="${BP}" onclick="A.quickAdd('pos')">+ Quick Add Product <kbd>F8</kbd></button><button class="${BG}" onclick="A.recentBills()">🧾 Recent Bills</button><button class="${BG}" onclick="A.retForm()">↩ Return / Exchange</button><button class="${BG}" onclick="A.printSettings()">🖨 Print Settings</button>`) +
     `<div class="text-xs text-slate-500 mb-3">Shortcuts: <kbd>/</kbd> search • <kbd>F1</kbd> Cash • <kbd>F2</kbd> Card • <kbd>F3</kbd> UPI • <kbd>F4</kbd> Due • <kbd>F6</kbd> Discount • <kbd>F7</kbd> New customer • <kbd>F8</kbd> Quick add product • <kbd>F9</kbd> Save bill</div>
-    <div class="grid lg:grid-cols-5 gap-4"><div class="lg:col-span-2">${card(`<input id="posQ" class="${IN} mb-3" placeholder="🔍 Search item name / scan barcode + Enter" value="${esc(S.pos.q)}" autocomplete="off" oninput="A.posQ(this.value)" onkeydown="if(event.key==='Enter')A.posScan(this.value)">
-    <div id="posView">${viewBarHTML()}</div><div id="posGrid" class="space-y-2 max-h-[62vh] overflow-y-auto">${posResults()}</div>`)}</div>
-    <div class="lg:col-span-3" id="posCart">${posCartHTML()}</div></div>`;
+    <div id="posCart"><div class="grid lg:grid-cols-[minmax(0,1fr)_310px] gap-3 items-start">
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 relative">
+        <div class="bg-sky-100 text-sky-800 text-center text-[11px] font-bold tracking-wide py-1 rounded-t-xl">ITEMS</div>
+        <div class="p-3 flex flex-wrap gap-2 items-center">
+          <div class="relative flex-1 min-w-[230px]"><input id="posQ" class="${IN} pr-16" placeholder="Scan barcode or search items using name, model, ..." value="${esc(S.pos.q)}" autocomplete="off" oninput="A.posQ(this.value)" onkeydown="if(event.key==='Enter')A.posScan(this.value)"><button class="absolute right-8 top-1/2 -translate-y-1/2 text-slate-400 px-1" title="Clear" onclick="A.posQClear()">✕</button><span class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
+            <div id="posGrid" class="${S.pos.q.trim() ? '' : 'hidden'} absolute z-30 left-0 right-0 top-full mt-1 bg-white border rounded-xl shadow-xl p-2 space-y-2 max-h-[60vh] overflow-y-auto">${posResults()}</div></div>
+          <div class="flex flex-wrap gap-1 text-xs"><button class="${BG} !py-2 !px-3" onclick="A.posHold()">⏸ Hold / Draft</button><button id="heldBtn" class="${BG} !py-2 !px-3" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button id="profBtn" class="${BG} !py-2 !px-3 ${S.pos.showProfit ? '!bg-amber-200' : ''}" title="Show / hide profit margin" onclick="A.posProfit()">✂️</button><button class="${BG} !py-2 !px-3" title="Customize Columns" onclick="A.posCols()">☰ Columns</button></div>
+        </div>
+        <div id="posTbl" class="px-3 pb-3">${posTblHTML(c)}</div>
+      </div>
+      <div id="posSide" class="space-y-3">${posSideHTML(c)}</div>
+    </div>
+    <div id="posBar" class="sticky bottom-0 z-20 mt-3 bg-white border border-slate-200 rounded-xl shadow-lg px-4 py-3">${posBarHTML(c)}</div></div>`;
   return { html, after: () => { if (!can('canCreateBill')) toast('You can view POS but cannot create bills', 'info'); const q = $('#posQ'); if (q && !$('#modal')) q.focus(); } };
 };
+function posRender() {
+  const t = $('#posTbl'); if (!t) return; const c = posCalc();
+  t.innerHTML = posTblHTML(c); $('#posSide').innerHTML = posSideHTML(c); $('#posBar').innerHTML = posBarHTML(c);
+  const hb = $('#heldBtn'); if (hb) hb.textContent = `📋 Held Bills (${heldBills().length})`;
+  const pb = $('#profBtn'); if (pb) pb.classList.toggle('!bg-amber-200', !!S.pos.showProfit);
+}
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#modal')) { closeModal(); return; }
   if (S.page !== 'pos' || !S.user || !$('#posCart') || $('#modal')) return;
@@ -855,10 +872,15 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---- display options (tick marks, remembered in localStorage) ---- */
-function viewBarHTML() {
-  return `<div class="flex flex-wrap items-center gap-3 text-xs bg-slate-50 border rounded-lg px-3 py-2 mb-3"><b class="text-slate-600">👁 Display:</b>${[['sno', 'S.No.'], ['img', 'Image'], ['mrp', 'MRP'], ['sell', 'Rate'], ['disc', 'Discount']].map(([k, l]) => `<label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" ${VIEW[k] ? 'checked' : ''} onchange="A.posView('${k}',this.checked)"> ${l}</label>`).join('')}</div>`;
+function posGridRefresh() { const g = $('#posGrid'); if (!g) return; g.innerHTML = posResults(); g.classList.toggle('hidden', !S.pos.q.trim()); }
+A.posQClear = () => { S.pos.q = ''; const q = $('#posQ'); if (q) { q.value = ''; q.focus(); } posGridRefresh(); };
+function colPopHTML() {
+  const V = VIEW, cost = can('canViewCostPrice');
+  const L = [['sno', 'S.No.'], ['img', 'Image'], ['item', 'Item / Description', 1], ['qty', 'Qty', 1], ['free', 'Free Qty'], ['mrp', 'MRP'], ...(cost ? [['pur', 'Purchase Rate']] : []), ['sell', 'Rate'], ['disc', 'Discount'], ['net', 'Net Rate (per piece)']];
+  return `<div class="absolute right-3 top-14 z-30 w-64 bg-white border rounded-xl shadow-xl p-3 text-sm"><div class="flex justify-between items-center mb-2"><b>Customize Columns</b><button class="text-indigo-600 text-xs font-semibold" onclick="A.posViewReset()">Reset</button></div>${L.map(([k, l, f]) => `<label class="flex items-center gap-2 py-1 ${f ? 'opacity-60' : 'cursor-pointer'}"><input type="checkbox" ${f || V[k] ? 'checked' : ''} ${f ? 'disabled' : ''} onchange="A.posView('${k}',this.checked)"> ${l}</label>`).join('')}<button class="${BG} w-full mt-2 !py-1" onclick="A.posCols()">Close</button></div>`;
 }
-A.posView = (k, v) => { VIEW[k] = !!v; LS.set('posView', VIEW); const vb = $('#posView'); if (vb) vb.innerHTML = viewBarHTML(); const g = $('#posGrid'); if (g) g.innerHTML = posResults(); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML(); };
+A.posViewReset = () => { Object.assign(VIEW, { sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false }); LS.set('posView', VIEW); posGridRefresh(); posRender(); };
+A.posView = (k, v) => { VIEW[k] = !!v; LS.set('posView', VIEW); posGridRefresh(); posRender(); };
 
 /* ---- search results (nothing is listed until the user searches / scans) ---- */
 function posResults() {
@@ -869,7 +891,7 @@ function posResults() {
     return `<div class="border rounded-xl p-2 flex gap-2 bg-white">${VIEW.img ? thumbImg(i.photo, 'w-14 h-14') : ''}<div class="min-w-0 flex-1"><div class="font-semibold text-sm truncate">${esc(i.name)}</div><div class="text-xs text-slate-500">${esc(i.color)} ${esc(i.brand)} • Barcode ${esc(i.sku)}</div>
     <div class="flex flex-wrap gap-1 mt-1">${ks.length ? ks.map(k => `<button class="sz" onclick="A.posAdd('${i.id}','${k}')">${esc(vLabel(i, k))} <b>${i.sizeStock[k]}</b>${VIEW.sell ? ' · ' + money(priceOf(i, k)) : ''}</button>`).join('') : '<span class="text-xs text-red-500">Out of stock</span>'}</div></div></div>`; }).join('') : '<div class="text-slate-400 p-6 text-center">No matching item</div>';
 }
-A.posQ = v => { S.pos.q = v; $('#posGrid').innerHTML = posResults(); };
+A.posQ = v => { S.pos.q = v; posGridRefresh(); };
 A.posScan = code => {
   const raw = String(code || '').trim(), c = raw.toLowerCase(); if (!c) return;
   let it = null, key = '';
@@ -882,31 +904,37 @@ A.posScan = code => {
   if (!ks.length) return toast('Out of stock', 'err');
   if (ks.length === 1) A.posAdd(it.id, ks[0]);
   else modal('Select size / variant — ' + esc(it.name), `<div class="flex flex-wrap gap-2">${ks.map(s => `<button class="${BP}" onclick="A.posAdd('${it.id}','${s}');A.closeModal()">${esc(vLabel(it, s))} (${it.sizeStock[s]})</button>`).join('')}</div>`);
-  S.pos.q = ''; const q = $('#posQ'); if (q) { q.value = ''; q.focus(); } $('#posGrid').innerHTML = posResults();
+  S.pos.q = ''; const q = $('#posQ'); if (q) { q.value = ''; q.focus(); } posGridRefresh();
 };
 A.posAdd = (id, key) => {
   if (!can('canCreateBill')) return toast('No permission to bill', 'err');
   const it = S.items.find(i => i.id === id); if (!it) return; const st = num(it.sizeStock?.[key]);
   const ln = S.pos.cart.find(l => l.itemId === id && l.size === key);
-  if (ln) { if (ln.qty + 1 > st) return toast('Only ' + st + ' in stock', 'err'); ln.qty++; }
-  else { if (st < 1) return toast('Out of stock', 'err'); S.pos.cart.push({ itemId: id, size: key, qty: 1, name: it.name, vlabel: vLabel(it, key), price: priceOf(it, key), mrp: mrpOf(it, key), dtxt: '' }); }
-  $('#posCart').innerHTML = posCartHTML();
+  if (ln) { if (ln.qty + num(ln.free) + 1 > st) return toast('Only ' + st + ' in stock', 'err'); ln.qty++; }
+  else { if (st < 1) return toast('Out of stock', 'err'); S.pos.cart.push({ itemId: id, size: key, qty: 1, name: it.name, vlabel: vLabel(it, key), price: priceOf(it, key), mrp: mrpOf(it, key), dtxt: '', free: 0 }); }
+  if (S.pos.q) { S.pos.q = ''; const qi = $('#posQ'); if (qi) { qi.value = ''; qi.focus(); } posGridRefresh(); }
+  posRender();
 };
 
 /* ---- cart actions ---- */
 const keepStock = l => num(S.items.find(x => x.id === l.itemId)?.sizeStock?.[l.size]);
-A.posQty = (i, d) => { const l = S.pos.cart[i], st = keepStock(l), q = l.qty + d; if (q > st) return toast('Only ' + st + ' in stock', 'err'); if (q <= 0) S.pos.cart.splice(i, 1); else l.qty = q; $('#posCart').innerHTML = posCartHTML(); };
-A.posQtySet = (i, v) => { const l = S.pos.cart[i], st = keepStock(l), q = Math.floor(num(v)); if (q <= 0) S.pos.cart.splice(i, 1); else if (q > st) { toast('Only ' + st + ' in stock', 'err'); l.qty = Math.max(1, st); } else l.qty = q; $('#posCart').innerHTML = posCartHTML(); };
+A.posQty = (i, d) => { const l = S.pos.cart[i], st = keepStock(l), q = l.qty + d; if (q + num(l.free) > st) return toast('Only ' + st + ' in stock', 'err'); if (q <= 0) S.pos.cart.splice(i, 1); else l.qty = q; posRender(); };
+A.posQtySet = (i, v) => { const l = S.pos.cart[i], st = keepStock(l), q = Math.floor(num(v)); if (q <= 0) S.pos.cart.splice(i, 1); else if (q + num(l.free) > st) { toast('Only ' + st + ' in stock', 'err'); l.qty = Math.max(1, st - num(l.free)); } else l.qty = q; posRender(); };
 A.posLine = (i, k, v) => { const l = S.pos.cart[i]; if (!l) return; l[k] = k === 'price' ? Math.max(0, num(v)) : v; posLive(); };   // live: price / discount typed by the seller (MRP stays locked)
-A.posRm = i => { S.pos.cart.splice(i, 1); $('#posCart').innerHTML = posCartHTML(); };
-A.posSet = (k, v) => { S.pos[k] = v; $('#posCart').innerHTML = posCartHTML(); };
+A.posDisc = i => { const l = S.pos.cart[i]; if (!l) return; const v = val('dv_' + i).trim(); l.dtxt = v ? v + (val('du_' + i) === '%' ? '%' : '') : ''; posLive(); };
+A.posChargeAdd = () => { const n = val('ch_n').trim(), a = Math.max(0, num(val('ch_a'))); if (!n || !a) return toast('Enter a charge name and amount', 'err'); S.pos.charges.push({ name: n, amt: a }); posRender(); };
+A.posChargeRm = i => { S.pos.charges.splice(i, 1); posRender(); };
+A.posPaid = () => { if (!S.pos.cart.length) return toast('Cart is empty', 'err'); if (['Due', 'Split'].includes(S.pos.payMode)) S.pos.payMode = 'Cash'; S.pos.tendered = posCalc().pay.cash; posRender(); toast('Marked as fully paid (' + S.pos.payMode + ')', 'info'); };
+A.posFree = (i, v) => { const l = S.pos.cart[i]; if (!l) return; const st = keepStock(l); let f = Math.max(0, Math.floor(num(v))); if (l.qty + f > st) { f = Math.max(0, st - l.qty); toast('Only ' + st + ' in stock (billed + free)', 'err'); } l.free = f; posRender(); };
+A.posRm = i => { S.pos.cart.splice(i, 1); posRender(); };
+A.posSet = (k, v) => { S.pos[k] = v; posRender(); };
 A.posPay = (k, v) => { S.pos.pay[k] = num(v); posLive(); };
 A.posBD = v => { S.pos.billDisc = Math.max(0, num(v)); posLive(); };
-A.posQD = (v, t) => { S.pos.billDisc = num(v); S.pos.discType = t; $('#posCart').innerHTML = posCartHTML(); };
+A.posQD = (v, t) => { S.pos.billDisc = num(v); S.pos.discType = t; posRender(); };
 A.posNum = (k, v) => { S.pos[k] = Math.max(0, num(v)); posLive(); };
 A.posGiven = n => { S.pos.tendered = n === 'exact' ? posCalc().pay.cash : n; const e = $('#posGiven'); if (e) e.value = S.pos.tendered || ''; posLive(); };
-A.posClear = () => { Object.assign(S.pos, { cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0 }); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML(); };
-A.posApplyCredit = n => { S.pos.exch = num(n); closeModal(); if (S.page !== 'pos') A.go('pos'); else $('#posCart').innerHTML = posCartHTML(); toast('Exchange credit ' + money(n) + ' applied to the current bill', 'info'); };
+A.posClear = () => { Object.assign(S.pos, { cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [] }); posRender(); };
+A.posApplyCredit = n => { S.pos.exch = num(n); closeModal(); if (S.page !== 'pos') A.go('pos'); else posRender(); toast('Exchange credit ' + money(n) + ' applied to the current bill', 'info'); };
 
 A.posEdit = i => {
   const l = S.pos.cart[i]; if (!l) return;
@@ -922,12 +950,12 @@ A.posEdit = i => {
 A.posEditKey = (i, k) => { const l = S.pos.cart[i], it = S.items.find(x => x.id === l.itemId); if (!it) return; $('#pe_p').value = priceOf(it, k); $('#pe_m').value = mrpOf(it, k); };
 A.posEditSave = i => {
   const l = S.pos.cart[i], it = S.items.find(x => x.id === l.itemId) || {}, k = val('pe_k') || l.size, q = Math.floor(num(val('pe_q'))), st = num(it.sizeStock?.[k]);
-  if (q < 1) return toast('Quantity must be at least 1', 'err'); if (it.id && q > st) return toast('Only ' + st + ' in stock', 'err');
+  if (q < 1) return toast('Quantity must be at least 1', 'err'); if (it.id && q + num(l.free) > st) return toast('Only ' + st + ' in stock', 'err');
   if (k !== l.size) { l.size = k; l.vlabel = vLabel(it, k); l.mrp = mrpOf(it, k); }
   l.name = val('pe_n').trim() || it.name || l.name; l.qty = q; l.price = Math.max(0, num(val('pe_p'))); l.dtxt = val('pe_d').trim();
   const dup = S.pos.cart.findIndex((x, n) => n !== i && x.itemId === l.itemId && x.size === l.size);
   if (dup >= 0) { S.pos.cart[dup].qty = Math.min(st || 1e9, S.pos.cart[dup].qty + l.qty); S.pos.cart.splice(i, 1); }
-  closeModal(); $('#posCart').innerHTML = posCartHTML();
+  closeModal(); posRender();
 };
 
 /* ---- totals ---- */
@@ -939,40 +967,47 @@ function posCalc() {
   });
   const sub = sum(lines, l => l.net), mrpTotal = sum(lines, l => num(l.mrp) * l.qty);
   let bd = p.discType === '%' ? sub * num(p.billDisc) / 100 : num(p.billDisc); bd = Math.min(Math.max(0, bd), sub);
-  const exchRaw = Math.max(0, num(p.exch)), exch = Math.min(exchRaw, sub - bd), total = Math.round(sub - bd - exch), ratio = sub ? (sub - bd - exch) / sub : 1;
+  const exchRaw = Math.max(0, num(p.exch)), exch = Math.min(exchRaw, sub - bd), ex = sum(p.charges || [], x => x.amt), total = Math.round(sub - bd - exch + ex), ratio = sub ? (sub - bd - exch) / sub : 1;
   const tax = sum(lines, l => l.net * ratio * num(l.it.gst) / (100 + num(l.it.gst)));
   const m = p.payMode; let pay;
   if (m === 'Cash') pay = { cash: total, upi: 0, card: 0, due: 0 }; else if (m === 'UPI') pay = { cash: 0, upi: total, card: 0, due: 0 };
   else if (m === 'Card') pay = { cash: 0, upi: 0, card: total, due: 0 }; else if (m === 'Due') pay = { cash: 0, upi: 0, card: 0, due: total };
   else { const c = num(p.pay.cash), u = num(p.pay.upi), k = num(p.pay.card); pay = { cash: c, upi: u, card: k, due: Math.max(0, total - c - u - k) }; }
   const rb = sub ? (sub - bd) / sub : 1;
-  lines.forEach(l => { l.lcost = costOf(l.it, l.size) * l.qty; l.eff = l.net * rb; l.profit = l.eff - l.lcost; });
+  lines.forEach(l => { l.lcost = costOf(l.it, l.size) * (l.qty + num(l.free)); l.eff = l.net * rb; l.profit = l.eff - l.lcost; });
   const pl = lines.filter(l => l.lcost > 0), profit = sum(pl, l => l.profit), pbase = sum(pl, l => l.eff);
-  return { lines, sub, bd, exch, excess: exchRaw - exch, total, ratio, tax, pay, mrpTotal, qty: sum(lines, l => l.qty), saved: Math.max(0, mrpTotal - (sub - bd)), profit, pbase, pMissing: lines.length - pl.length };
+  return { lines, sub, bd, exch, excess: exchRaw - exch, total, ratio, tax, pay, mrpTotal, qty: sum(lines, l => l.qty), free: sum(lines, l => num(l.free)), ex, saved: Math.max(0, mrpTotal - (sub - bd)), profit, pbase, pMissing: lines.length - pl.length };
 }
 const savedTxt = l => { const s = num(l.mrp) * l.qty - l.net; return s > 0.5 ? 'saved ' + money(s) : ''; };
 function posLive() {
   const c = posCalc();
-  c.lines.forEach((l, i) => { const a = $('#la_' + i); if (a) a.textContent = money(l.net); const s = $('#ls_' + i); if (s) s.textContent = savedTxt(l); const pp = $('#lp_' + i); if (pp) pp.innerHTML = profitCell(l); });
-  [['#posTot', posTotHTML(c)], ['#posSum', posSumHTML(c)], ['#posDue', posDueHTML(c)], ['#posExchRes', posExchRes(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
+  c.lines.forEach((l, i) => { const a = $('#la_' + i); if (a) a.textContent = money(l.net); const s = $('#ls_' + i); if (s) s.textContent = savedTxt(l); const pp = $('#lp_' + i); if (pp) pp.innerHTML = profitCell(l); const nr = $('#ln_' + i); if (nr) nr.textContent = money(l.qty ? l.net / l.qty : 0); });
+  [['#posTot', posTotHTML(c)], ['#posSum', posSumHTML(c)], ['#posDue', posDueHTML(c)], ['#posChg', posChgHTML(c)], ['#posBarTot', money(c.total)], ['#posExchRes', posExchRes(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
 }
 const profitCell = l => l.lcost > 0 && l.eff > 0 ? `<span class="${l.profit < 0 ? 'text-red-600' : 'text-emerald-700'} font-semibold">${money(l.profit)}</span><div class="text-[10px] opacity-70">${(l.profit / l.eff * 100).toFixed(1)}%</div>` : '<span class="text-slate-400">—</span>';
 const profitOn = () => S.pos.showProfit && can('canViewProfit');
-function posLinesHTML(c) {
-  const V = VIEW, pr = profitOn(); if (!c.lines.length) return '<div class="text-slate-400 text-center py-8">Cart is empty — search or scan a product</div>';
-  return `<div class="scroll-x max-h-[48vh] overflow-y-auto"><table class="tbl text-xs"><thead><tr>${V.sno ? '<th>S.No.</th>' : ''}${V.img ? '<th></th>' : ''}<th>Item / Description</th><th>Qty</th>${V.mrp ? '<th>MRP 🔒</th>' : ''}${V.sell ? '<th>Rate ₹</th>' : ''}${V.disc ? '<th>Discount ₹/%</th>' : ''}${pr ? '<th class="text-right">✂️ Profit</th>' : ''}<th class="text-right">Total</th><th></th></tr></thead><tbody>${c.lines.map((l, i) => `<tr>${V.sno ? `<td class="text-slate-500">${i + 1}</td>` : ''}${V.img ? `<td>${thumbImg(l.it.photo, 'w-10 h-10')}</td>` : ''}
-    <td class="min-w-[110px]"><div class="font-semibold">${esc(l.name || l.it.name)}</div><span class="chip bg-slate-100">${esc(lineLbl(l, l.it.id ? l.it : null))}</span></td>
-    <td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-12 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},1)">+</button></td>
+function posTblHTML(c) {
+  const V = VIEW, pr = profitOn(), pur = can('canViewCostPrice') && V.pur;
+  const head = `<tr>${V.sno ? '<th>S.No.</th>' : ''}${V.img ? '<th>Image</th>' : ''}<th>Item / Description</th><th>Qty</th>${V.free ? '<th>Free Qty</th>' : ''}${V.mrp ? '<th>MRP</th>' : ''}${pur ? '<th>Purchase Rate</th>' : ''}${V.sell ? '<th>Rate</th>' : ''}${V.disc ? '<th>Discount</th>' : ''}${V.net ? '<th>Net Rate</th>' : ''}${pr ? '<th class="text-right">✂️ Profit</th>' : ''}<th class="text-right">Total (₹)</th><th></th></tr>`;
+  const rows = c.lines.length ? c.lines.map((l, i) => { const dt = String(l.dtxt ?? ''), isP = dt.includes('%'), dv = dt ? pf(dt) : '', gst = num(l.it.gst), stk = num(l.it.sizeStock?.[l.size]);
+    return `<tr>${V.sno ? `<td class="text-slate-500">${i + 1}</td>` : ''}${V.img ? `<td>${thumbImg(l.it.photo, 'w-12 h-12')}</td>` : ''}
+    <td class="min-w-[150px]"><div class="font-semibold">${esc(l.name || l.it.name)}</div><div class="flex flex-wrap gap-1 mt-0.5 text-[10px]"><span class="chip bg-slate-100">${esc(lineLbl(l, l.it.id ? l.it : null))}</span><span class="chip bg-sky-50 text-sky-700">Stock: ${stk}</span>${gst ? `<span class="chip bg-amber-50 text-amber-700">GST ${gst}%</span>` : ''}</div></td>
+    <td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-12 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},1)">+</button><div class="text-[10px] text-slate-400 text-center">PCS</div></td>
+    ${V.free ? `<td><input type="number" min="0" value="${num(l.free)}" onchange="A.posFree(${i},this.value)" class="border rounded w-12 text-center py-0.5"></td>` : ''}
     ${V.mrp ? `<td class="text-slate-500 whitespace-nowrap">${money(l.mrp)}</td>` : ''}
+    ${pur ? `<td class="text-slate-500 whitespace-nowrap">${money(costOf(l.it, l.size))}</td>` : ''}
     ${V.sell ? `<td><input type="number" min="0" value="${num(l.price)}" oninput="A.posLine(${i},'price',this.value)" class="border rounded w-20 px-1 py-0.5"></td>` : ''}
-    ${V.disc ? `<td><input type="text" value="${esc(l.dtxt)}" placeholder="₹ or %" oninput="A.posLine(${i},'dtxt',this.value)" class="border rounded w-16 px-1 py-0.5"></td>` : ''}
+    ${V.disc ? `<td class="whitespace-nowrap"><input id="dv_${i}" type="number" min="0" step="any" value="${dv}" oninput="A.posDisc(${i})" class="border rounded w-14 px-1 py-0.5"> <select id="du_${i}" onchange="A.posDisc(${i})" class="border rounded px-1 py-0.5"><option value="₹" ${isP ? '' : 'selected'}>₹</option><option value="%" ${isP ? 'selected' : ''}>%</option></select></td>` : ''}
+    ${V.net ? `<td class="whitespace-nowrap" id="ln_${i}">${money(l.qty ? l.net / l.qty : 0)}</td>` : ''}
     ${pr ? `<td class="text-right whitespace-nowrap" id="lp_${i}">${profitCell(l)}</td>` : ''}
     <td class="text-right whitespace-nowrap"><b id="la_${i}">${money(l.net)}</b><div id="ls_${i}" class="text-[10px] text-emerald-600">${savedTxt(l)}</div></td>
-    <td class="whitespace-nowrap"><button title="Edit item" onclick="A.posEdit(${i})">✏️</button> <button class="text-red-500" title="Remove" onclick="A.posRm(${i})">✕</button></td></tr>`).join('')}</tbody></table></div>`;
+    <td class="whitespace-nowrap"><button title="Edit item" onclick="A.posEdit(${i})">✏️</button> <button class="text-red-500" title="Remove" onclick="A.posRm(${i})">🗑</button></td></tr>`; }).join('')
+    : `<tr><td colspan="12" class="text-center text-slate-400 py-12"><div class="text-4xl mb-1">🔍</div>Scan a barcode or search an item above to add a new row</td></tr>`;
+  return `${S.pos.colOpen ? colPopHTML() : ''}<div class="scroll-x max-h-[52vh] overflow-y-auto"><table class="tbl text-xs"><thead>${head}</thead><tbody>${rows}</tbody></table></div><div class="mt-2">${posSumHTML(c)}</div>`;
 }
 /* summary line under the table: Total Qty / Total MRP / Total Discount (vs MRP) / Final Price */
-const posSumHTML = c => `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs bg-slate-50 border rounded-lg p-2"><div><div class="text-slate-500">Total Quantity</div><b class="text-base">${c.qty} pcs</b></div><div><div class="text-slate-500">Total MRP</div><b class="text-base">${money(c.mrpTotal)}</b></div><div><div class="text-slate-500">Total Discount</div><b class="text-base text-emerald-700">${money(c.saved)}</b></div><div><div class="text-slate-500">Final Price</div><b class="text-base text-indigo-700">${money(c.total)}</b></div></div>${profitOn() ? `<div class="mt-2 text-xs rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 flex flex-wrap justify-between gap-1"><span>✂️ Profit margin (selling − cost)${c.pMissing ? ` <span class="text-slate-500">• ${c.pMissing} item(s) without cost excluded</span>` : ''}</span><b class="${c.profit < 0 ? 'text-red-600' : 'text-emerald-700'}">${money(c.profit)}${c.pbase > 0 ? ' (' + (c.profit / c.pbase * 100).toFixed(1) + '%)' : ''}</b></div>` : ''}`;
-const posTotHTML = c => `<div class="text-sm space-y-1"><div class="flex justify-between"><span>Subtotal</span><span>${money(c.sub)}</span></div><div class="flex justify-between"><span>Bill discount</span><span>− ${money(c.bd)}</span></div>${c.exch > 0 ? `<div class="flex justify-between text-emerald-700"><span>Exchange / Return credit</span><span>− ${money(c.exch)}</span></div>` : ''}<div class="flex justify-between text-xs text-slate-500"><span>incl. GST</span><span>${money(c.tax)}</span></div>${c.saved > 0 ? `<div class="flex justify-between text-xs text-emerald-600"><span>Total saved vs MRP</span><span>${money(c.saved)}</span></div>` : ''}
+const posSumHTML = c => `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs bg-slate-50 border rounded-lg p-2"><div><div class="text-slate-500">Total Quantity</div><b class="text-base">${c.qty} pcs${c.free ? ' + ' + c.free + ' free' : ''}</b></div><div><div class="text-slate-500">Total MRP</div><b class="text-base">${money(c.mrpTotal)}</b></div><div><div class="text-slate-500">Total Discount</div><b class="text-base text-emerald-700">${money(c.saved)}</b></div><div><div class="text-slate-500">Final Price</div><b class="text-base text-indigo-700">${money(c.total)}</b></div></div>${profitOn() ? `<div class="mt-2 text-xs rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 flex flex-wrap justify-between gap-1"><span>✂️ Profit margin (selling − cost)${c.pMissing ? ` <span class="text-slate-500">• ${c.pMissing} item(s) without cost excluded</span>` : ''}</span><b class="${c.profit < 0 ? 'text-red-600' : 'text-emerald-700'}">${money(c.profit)}${c.pbase > 0 ? ' (' + (c.profit / c.pbase * 100).toFixed(1) + '%)' : ''}</b></div>` : ''}`;
+const posTotHTML = c => `<div class="text-sm space-y-1"><div class="flex justify-between"><span>Subtotal</span><span>${money(c.sub)}</span></div><div class="flex justify-between"><span>Bill discount</span><span>− ${money(c.bd)}</span></div>${c.exch > 0 ? `<div class="flex justify-between text-emerald-700"><span>Exchange / Return credit</span><span>− ${money(c.exch)}</span></div>` : ''}${c.ex > 0 ? `<div class="flex justify-between"><span>Extra charges</span><span>+ ${money(c.ex)}</span></div>` : ''}<div class="flex justify-between text-xs text-slate-500"><span>incl. GST</span><span>${money(c.tax)}</span></div>${c.saved > 0 ? `<div class="flex justify-between text-xs text-emerald-600"><span>Total saved vs MRP</span><span>${money(c.saved)}</span></div>` : ''}
   <div class="flex justify-between text-xl font-bold text-indigo-700"><span>TOTAL</span><span>${money(c.total)}</span></div></div>`;
 const posDueHTML = c => c.pay.due > 0 ? `<div class="text-sm text-red-600 font-semibold mb-2">Due (বাকি): ${money(c.pay.due)} ${S.pos.cust ? '' : '— select a customer'}</div>` : '';
 function posExchRes(c) {
@@ -982,26 +1017,32 @@ function posExchRes(c) {
   if (need <= 0) return eq + `<div class="text-sm text-slate-600 mt-1">No cash payable in this payment mode.</div>`;
   return eq + (diff >= 0 ? `<div class="mt-2 rounded-xl bg-emerald-600 text-white text-center py-3"><div class="text-xs opacity-90">Cash to return to customer</div><div class="text-3xl font-extrabold">${money(diff)}</div><div class="text-xs opacity-90">${money(given)} given − ${money(need)} bill</div></div>` : `<div class="mt-2 rounded-xl bg-red-600 text-white text-center py-3"><div class="text-xs opacity-90">Customer still has to pay</div><div class="text-3xl font-extrabold">${money(-diff)}</div></div>`);
 }
-function posCartHTML() {
-  const c = posCalc(), p = S.pos;
-  return card(`<div class="flex flex-wrap justify-between items-center gap-1 mb-2"><div class="font-bold">🛒 Cart (${p.cart.length})</div><div class="flex flex-wrap items-center gap-1 text-xs"><button class="${BG} !py-1 !px-2" onclick="A.posHold()">⏸ Hold / Draft</button><button class="${BG} !py-1 !px-2" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-1 !px-2" onclick="A.posCols()">⚙ Customize Columns</button><button class="${BG} !py-1 !px-2 ${p.showProfit ? '!bg-amber-200' : ''}" title="Show / hide profit margin" onclick="A.posProfit()">✂️</button><button class="text-red-500 px-1" onclick="A.posClear()">Clear</button></div></div>
-  ${p.colOpen ? viewBarHTML() : ''}
-  <div id="posLines" class="mb-2">${posLinesHTML(c)}</div>
-  <div id="posSum" class="mb-3">${posSumHTML(c)}</div>
-  <div class="grid grid-cols-2 gap-2 mb-2"><div><label class="${LBL}">Customer</label><select class="${IN}" onchange="A.posSet('cust',this.value)"><option value="">Walk-in</option>${S.customers.map(x => `<option value="${x.id}" ${p.cust === x.id ? 'selected' : ''}>${esc(x.name)} ${esc(x.phone)}</option>`).join('')}</select></div>
-  <div><label class="${LBL}">Bill Discount <kbd>F6</kbd></label><div class="flex"><input id="posBD" type="number" min="0" class="${IN} rounded-r-none" value="${p.billDisc || ''}" oninput="A.posBD(this.value)"><select class="border rounded-r-lg px-1 text-sm" onchange="A.posSet('discType',this.value)"><option ${p.discType === '₹' ? 'selected' : ''}>₹</option><option ${p.discType === '%' ? 'selected' : ''}>%</option></select></div></div></div>
-  <div class="flex flex-wrap gap-1 mb-2 text-xs items-center"><span class="text-slate-500">Quick discount:</span>${[['5', '%'], ['10', '%'], ['15', '%'], ['20', '%'], ['50', '₹'], ['100', '₹']].map(([v, t]) => `<button class="sz" onclick="A.posQD('${v}','${t}')">${t === '₹' ? '₹' + v : v + '%'}</button>`).join('')}<button class="sz" onclick="A.posQD('0','₹')">✕ none</button></div>
-  <button class="${BG} w-full mb-2 text-xs" onclick="A.custForm(true)">+ New customer (name &amp; phone) <kbd>F7</kbd></button>
-  <div id="posTot" class="border-t pt-2">${posTotHTML(c)}</div>
-  <div class="flex flex-wrap gap-1 my-2">${PM.map(([m, l, k]) => `<button class="sz ${p.payMode === m ? 'sel' : ''} !px-3 !py-1.5" onclick="A.posSet('payMode','${m}')">${l}${k ? ` <span class="opacity-60 text-[10px]">${k}</span>` : ''}</button>`).join('')}</div>
-  ${p.payMode === 'Split' ? `<div class="grid grid-cols-3 gap-2 mb-2">${['cash', 'upi', 'card'].map(k => `<div><label class="${LBL}">${k.toUpperCase()}</label><input type="number" min="0" class="${IN}" value="${p.pay[k] || ''}" oninput="A.posPay('${k}',this.value)"></div>`).join('')}</div>` : ''}
-  <div id="posDue">${posDueHTML(c)}</div>
-  <div class="border-2 border-emerald-300 bg-emerald-50 rounded-xl p-3 mt-2 mb-3"><div class="font-bold text-emerald-800 mb-2">💱 Exchange / Cash Return</div>
-    <div class="grid grid-cols-2 gap-2"><div><label class="${LBL}">Exchange / Return credit ₹</label><input id="posEx" type="number" min="0" class="${IN}" value="${p.exch || ''}" oninput="A.posNum('exch',this.value)" placeholder="0"></div>
-    <div><label class="${LBL}">Customer gave ₹</label><input id="posGiven" type="number" min="0" class="${IN}" value="${p.tendered || ''}" oninput="A.posNum('tendered',this.value)" placeholder="e.g. 500"></div></div>
-    <div class="flex flex-wrap gap-1 mt-2">${[50, 100, 200, 500, 2000].map(n => `<button class="sz" onclick="A.posGiven(${n})">₹${n}</button>`).join('')}<button class="sz" onclick="A.posGiven('exact')">Exact</button></div>
-    <div id="posExchRes" class="mt-2">${posExchRes(c)}</div></div>
-  <button class="${BGR} w-full py-3 text-base" ${can('canCreateBill') && c.lines.length ? '' : 'disabled style="opacity:.5"'} onclick="A.posCheckout()">✔ Save Bill &amp; Print <kbd>F9</kbd></button>`);
+const sbox = (t, cls, inner) => `<div class="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"><div class="${cls} text-center text-[11px] font-bold tracking-wide py-1">${t}</div><div class="p-3">${inner}</div></div>`;
+function posChgHTML(c) {
+  const given = num(S.pos.tendered), need = c.pay.cash, diff = given - need;
+  if (!given || need <= 0) return '₹0'; return diff >= 0 ? `<span class="text-emerald-700">${money(diff)}</span>` : `<span class="text-red-600">Short ${money(-diff)}</span>`;
+}
+function posSideHTML(c) {
+  const p = S.pos, cu = S.customers.find(x => x.id === p.cust);
+  return sbox('CUSTOMER DETAILS', 'bg-slate-100 text-slate-600', `<label class="${LBL}">Name</label><select class="${IN} mb-2" onchange="A.posSet('cust',this.value)"><option value="">CASH (Walk-in)</option>${S.customers.map(x => `<option value="${x.id}" ${p.cust === x.id ? 'selected' : ''}>${esc(x.name)} ${esc(x.phone)}</option>`).join('')}</select>
+    <label class="${LBL}">Phone</label><div class="${IN} bg-slate-50 text-slate-500 mb-2">${cu?.phone ? esc(cu.phone) : 'Phone number (optional)'}</div><button class="${BG} w-full text-xs" onclick="A.custForm(true)">+ New customer <kbd>F7</kbd></button>`) +
+  sbox('PAYMENTS / RECEIPTS', 'bg-emerald-100 text-emerald-800', `<div class="flex flex-wrap gap-1 mb-2">${PM.map(([m, l, k]) => `<button class="sz ${p.payMode === m ? 'sel' : ''} !px-3 !py-1.5" onclick="A.posSet('payMode','${m}')">${l}${k ? ` <span class="opacity-60 text-[10px]">${k}</span>` : ''}</button>`).join('')}</div>
+    ${p.payMode === 'Split' ? `<div class="grid grid-cols-3 gap-2 mb-2">${['cash', 'upi', 'card'].map(k => `<div><label class="${LBL}">${k.toUpperCase()}</label><input type="number" min="0" class="${IN}" value="${p.pay[k] || ''}" oninput="A.posPay('${k}',this.value)"></div>`).join('')}</div>` : ''}
+    <button class="${BGR} w-full !py-1.5 text-xs mb-2" onclick="A.posPaid()">✔ Mark as fully paid</button>
+    <div id="posDue">${posDueHTML(c)}</div>
+    <div class="text-[11px] text-slate-500 mb-1">Quick received amount:</div><div class="flex flex-wrap gap-1">${[50, 100, 200, 500, 2000].map(n => `<button class="sz" onclick="A.posGiven(${n})">₹${n}</button>`).join('')}<button class="sz" onclick="A.posGiven('exact')">Exact</button></div>`) +
+  sbox('EXTRA CHARGES &amp; DISCOUNT', 'bg-amber-100 text-amber-800', `<label class="${LBL}">Invoice Discount <kbd>F6</kbd></label><div class="flex mb-2"><input id="posBD" type="number" min="0" class="${IN} rounded-r-none" value="${p.billDisc || ''}" oninput="A.posBD(this.value)"><select class="border rounded-r-lg px-2 text-sm" onchange="A.posSet('discType',this.value)"><option ${p.discType === '₹' ? 'selected' : ''}>₹</option><option ${p.discType === '%' ? 'selected' : ''}>%</option></select></div>
+    <div class="flex flex-wrap gap-1 mb-3 text-xs">${[['5', '%'], ['10', '%'], ['15', '%'], ['20', '%'], ['50', '₹'], ['100', '₹']].map(([v, t]) => `<button class="sz" onclick="A.posQD('${v}','${t}')">${t === '₹' ? '₹' + v : v + '%'}</button>`).join('')}<button class="sz" onclick="A.posQD('0','₹')">✕ none</button></div>
+    <label class="${LBL}">Exchange / Return credit ₹</label><input id="posEx" type="number" min="0" class="${IN} mb-3" value="${p.exch || ''}" oninput="A.posNum('exch',this.value)" placeholder="0">
+    <label class="${LBL}">Extra Charges (packing, alteration, delivery…)</label>${(p.charges || []).map((x, i) => `<div class="flex items-center gap-2 text-sm mb-1"><span class="flex-1 truncate">${esc(x.name)}</span><b>${money(x.amt)}</b><button class="text-red-500" onclick="A.posChargeRm(${i})">✕</button></div>`).join('')}<div class="flex gap-1 mb-3"><input id="ch_n" class="${IN}" placeholder="Charge name" autocomplete="off"><input id="ch_a" type="number" min="0" class="${IN} !w-20" placeholder="₹"><button class="${BG} !px-2" onclick="A.posChargeAdd()">+</button></div>
+    <div id="posTot" class="border-t pt-2">${posTotHTML(c)}</div>`);
+}
+function posBarHTML(c) {
+  const p = S.pos;
+  return `<div class="flex flex-wrap items-center gap-x-5 gap-y-2"><div class="flex items-center gap-2 text-sm"><span class="text-slate-600">Received:</span><input id="posGiven" type="number" min="0" class="${IN} !w-28" value="${p.tendered || ''}" placeholder="₹ 0" oninput="A.posNum('tendered',this.value)"></div>
+    <div class="text-sm"><span class="text-slate-600">Change:</span> <b id="posChg">${posChgHTML(c)}</b></div>
+    <div class="text-lg font-bold text-emerald-700 ml-auto">Total: <span id="posBarTot">${money(c.total)}</span></div>
+    <button class="${BP} !px-5 !py-3" ${can('canCreateBill') && c.lines.length ? '' : 'disabled style="opacity:.5"'} onclick="A.posCheckout()">👁 Save &amp; Preview <kbd>F9</kbd></button><button class="${BG} !px-5 !py-3" onclick="A.posClear()">Cancel</button></div>`;
 }
 
 /* ---- Hold / Draft bills (kept per store in this browser's localStorage) ---- */
@@ -1009,10 +1050,10 @@ const heldKey = () => 'heldBills_' + SID;
 const heldBills = () => LS.get(heldKey(), []);
 function holdSnapshot(note) {
   const p = S.pos, c = posCalc(), cu = S.customers.find(x => x.id === p.cust);
-  return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), note: note || '', custName: cu?.name || 'Walk-in', total: c.total, qty: c.qty, cart: JSON.parse(JSON.stringify(p.cart)), cust: p.cust, billDisc: p.billDisc, discType: p.discType, payMode: p.payMode, pay: { ...p.pay }, exch: p.exch, tendered: p.tendered };
+  return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), note: note || '', custName: cu?.name || 'Walk-in', total: c.total, qty: c.qty, cart: JSON.parse(JSON.stringify(p.cart)), cust: p.cust, billDisc: p.billDisc, discType: p.discType, payMode: p.payMode, pay: { ...p.pay }, exch: p.exch, tendered: p.tendered, charges: JSON.parse(JSON.stringify(p.charges || [])) };
 }
-A.posCols = () => { S.pos.colOpen = !S.pos.colOpen; $('#posCart').innerHTML = posCartHTML(); };
-A.posProfit = () => { if (!can('canViewProfit')) return toast('You do not have permission to view profit', 'err'); S.pos.showProfit = !S.pos.showProfit; $('#posCart').innerHTML = posCartHTML(); };
+A.posCols = () => { S.pos.colOpen = !S.pos.colOpen; posRender(); };
+A.posProfit = () => { if (!can('canViewProfit')) return toast('You do not have permission to view profit', 'err'); S.pos.showProfit = !S.pos.showProfit; posRender(); };
 A.posHold = () => {
   if (!S.pos.cart.length) return toast('Cart is empty — nothing to hold', 'err');
   const cu = S.customers.find(x => x.id === S.pos.cust);
@@ -1024,16 +1065,16 @@ A.heldList = () => {
   const l = heldBills();
   modal(`📋 Held Bills (${l.length})`, l.length ? `<div class="space-y-2">${l.map(h => `<div class="border rounded-xl p-3 flex items-center gap-3"><div class="min-w-0 flex-1 cursor-pointer" onclick="A.heldLoad('${h.id}')"><div class="font-semibold text-sm truncate">${esc(h.custName)}${h.note ? ' — ' + esc(h.note) : ''}</div><div class="text-xs text-slate-500">${fdt(h.ts)} • ${h.qty} pcs</div></div><div class="font-bold text-indigo-700">${money(h.total)}</div><button class="${BP} !py-1" onclick="A.heldLoad('${h.id}')">Load</button><button class="${BR} !py-1" title="Delete" onclick="A.heldDel('${h.id}')">🗑</button></div>`).join('')}</div><p class="text-xs text-slate-500 mt-3">Stock is not reserved while a bill is on hold; quantities are re-checked against current stock when you load it.</p>` : '<div class="text-center text-slate-400 py-6">No held bills</div>');
 };
-A.heldDel = id => { LS.set(heldKey(), heldBills().filter(x => x.id !== id)); A.heldList(); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML(); };
+A.heldDel = id => { LS.set(heldKey(), heldBills().filter(x => x.id !== id)); A.heldList(); posRender(); };
 A.heldLoad = id => {
   let l = heldBills(); const h = l.find(x => x.id === id); if (!h) return;
   l = l.filter(x => x.id !== id);
   if (S.pos.cart.length) l.unshift(holdSnapshot('Auto-held when another bill was loaded'));   // never lose the current cart
   LS.set(heldKey(), l.slice(0, 50));
   let cut = false;
-  const cart = (h.cart || []).map(x => { const st = keepStock(x); if (st <= 0) { cut = true; return null; } if (x.qty > st) { x.qty = st; cut = true; } return x; }).filter(Boolean);
-  Object.assign(S.pos, { cart, cust: h.cust || '', billDisc: h.billDisc || 0, discType: h.discType || '₹', payMode: h.payMode || 'Cash', pay: h.pay || { cash: 0, upi: 0, card: 0 }, exch: h.exch || 0, tendered: h.tendered || 0 });
-  closeModal(); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML();
+  const cart = (h.cart || []).map(x => { const st = keepStock(x); if (st <= 0) { cut = true; return null; } if (x.qty > st) { x.qty = st; cut = true; } if (x.qty + num(x.free) > st) { x.free = Math.max(0, st - x.qty); cut = true; } return x; }).filter(Boolean);
+  Object.assign(S.pos, { cart, cust: h.cust || '', billDisc: h.billDisc || 0, discType: h.discType || '₹', payMode: h.payMode || 'Cash', pay: h.pay || { cash: 0, upi: 0, card: 0 }, exch: h.exch || 0, tendered: h.tendered || 0, charges: h.charges || [] });
+  closeModal(); posRender();
   toast(cut ? 'Held bill loaded — some quantities were reduced to current stock' : 'Held bill loaded', cut ? 'info' : 'ok');
 };
 
@@ -1042,23 +1083,37 @@ const LAST = {};                                    // the bill just saved (so t
 const getSale = id => S.sales.find(x => x.id === id) || (LAST.sale && LAST.sale.id === id ? LAST.sale : null);
 const lineAmt = l => Math.max(0, num(l.price) * l.qty - num(l.disc));
 const billTot = s => { const qty = sum(s.lines, l => l.qty), mrp = sum(s.lines, l => (num(l.mrp) || num(l.price)) * l.qty); return { qty, mrp, saved: Math.max(0, mrp - (num(s.subtotal) - num(s.billDisc))) }; };
-const billWaText = s => {
+const billWaText = (s, link) => {
   const T = billTot(s), st = S.settings, method = s.payMode || '';
   return [`🧾 *${st.storeName}*`, st.phone ? 'Ph: ' + st.phone : null, 'Bill No: ' + s.no, 'Date: ' + fdt(s.ts), s.customerName && s.customerName !== 'Walk-in' ? 'Customer: ' + s.customerName : null, '', 'Items:',
-    ...s.lines.map((l, n) => `${n + 1}. ${l.name} (${lineLbl(l, itemOf(l))}) × ${l.qty} = ${money(lineAmt(l))}`), '',
-    'Total Quantity: ' + T.qty + ' pcs', 'Total MRP: ' + money(T.mrp), T.saved > 0 ? 'Total Discount / Saved: ' + money(T.saved) : null, num(s.exchAdj) ? 'Exchange adj.: − ' + money(s.exchAdj) : null,
+    ...s.lines.map((l, n) => `${n + 1}. ${l.name} (${lineLbl(l, itemOf(l))}) × ${l.qty}${num(l.free) ? ' (+' + l.free + ' free)' : ''} = ${money(lineAmt(l))}`), '',
+    'Total Quantity: ' + T.qty + ' pcs', 'Total MRP: ' + money(T.mrp), T.saved > 0 ? 'Total Discount / Saved: ' + money(T.saved) : null, num(s.exchAdj) ? 'Exchange adj.: − ' + money(s.exchAdj) : null, ...(s.charges || []).map(x => x.name + ': + ' + money(x.amt)),
     '*Final Price: ' + money(s.total) + '*', method ? 'Payment: ' + method : null, num(s.payments?.due) ? 'Due (বাকি): ' + money(s.payments.due) : null, '',
-    S.store && featOn('online') ? 'Shop online: ' + storeLink() : null, 'Thank you! Visit again 🙏'].filter(x => x !== null).join('\n');
+    link ? 'View your receipt online: ' + link : null, S.store && featOn('online') ? 'Shop online: ' + storeLink() : null, 'Thank you! Visit again 🙏'].filter(x => x !== null).join('\n');
 };
+/* public receipt: an unguessable copy of the bill (no cost / profit / customer phone) saved once per bill, opened by link */
+async function receiptLink(s) {
+  const mk = 'rcptMap_' + SID, map = LS.get(mk, {}); let rid = map[s.id];
+  if (!rid) {
+    rid = rndStr(20); const st = S.settings;
+    const sale = { no: s.no, ts: num(s.ts), customerName: s.customerName || 'Walk-in', lines: s.lines.map(l => ({ name: l.name || '', vlabel: lineLbl(l, itemOf(l)) || '', size: l.size || '', qty: num(l.qty), free: num(l.free), price: num(l.price), mrp: num(l.mrp), disc: num(l.disc) })), subtotal: num(s.subtotal), billDisc: num(s.billDisc), exchAdj: num(s.exchAdj), charges: (s.charges || []).map(x => ({ name: x.name || '', amt: num(x.amt) })), delivery: num(s.delivery), total: num(s.total), tax: num(s.tax), payments: { cash: num(s.payments?.cash), upi: num(s.payments?.upi), card: num(s.payments?.card), due: num(s.payments?.due) }, payMode: s.payMode || '', tendered: num(s.tendered), change: num(s.change) };
+    await setDoc(sdoc('receipts', rid), { createdAt: Date.now(), saleNo: s.no, store: { storeName: st.storeName || '', tagline: st.tagline || '', address: st.address || '', phone: st.phone || '', gstin: st.gstin || '', footer: st.footer || '' }, sale });
+    map[s.id] = rid; LS.set(mk, map);
+  }
+  return base() + '?store=' + encodeURIComponent(SID) + '&view=receipt&r=' + rid;
+}
 A.invWa = id => run(async () => {
   const s = getSale(id); if (!s) throw new Error('Bill not found yet, try again');
   const ph = val('ip_ph').trim(); if (ph.replace(/\D/g, '').length < 10) throw new Error('Enter a valid WhatsApp number');
-  const text = billWaText(s);
-  if (waOn('receipt') && featOn('whatsapp')) {                       // WhatsApp automation API configured → send automatically
+  const auto = waOn('receipt') && featOn('whatsapp'), win = auto ? null : window.open('', '_blank');   // opened inside the click so pop-up blockers allow it
+  let link = ''; try { link = await receiptLink(s); } catch (e) { console.error(e); toast('Online receipt link could not be created (publish the updated firestore.rules) — message sent without it', 'info'); }
+  const text = billWaText(s, link);
+  if (auto) {                                                         // WhatsApp automation API configured → send automatically
     try { await waRelay({ action: 'send', to: waPhone(ph), text, storeId: SID, kind: 'receipt' }); return toast('Invoice sent on WhatsApp'); }
     catch (e) { console.error(e); toast('Auto-send failed — opening WhatsApp instead', 'info'); }
   }
-  if (!window.open(wa(ph, text), '_blank')) toast('Pop-up blocked — allow pop-ups to open WhatsApp', 'err');   // fallback: wa.me with the ready message
+  const url = wa(ph, text);
+  if (win) win.location.href = url; else if (!window.open(url, '_blank')) toast('Pop-up blocked — allow pop-ups to open WhatsApp', 'err');   // fallback: wa.me with the ready message
 });
 A.setDefaultPaper = f => run(async () => {
   f = normPaper(f); PS.paper = f; LS.set('printSettings', PS);
@@ -1073,17 +1128,17 @@ A.posCheckout = () => run(async () => {
   if (!can('canCreateBill')) throw new Error('No permission');
   if ($('#modal')) return;
   const c = posCalc(), p = S.pos; if (!c.lines.length) throw new Error('Cart is empty');
-  c.lines.forEach(l => { if (num(l.it.sizeStock?.[l.size]) < l.qty) throw new Error(`${l.name} (${lineLbl(l, l.it.id ? l.it : null)}) stock is insufficient`); });
+  c.lines.forEach(l => { if (num(l.it.sizeStock?.[l.size]) < l.qty + num(l.free)) throw new Error(`${l.name} (${lineLbl(l, l.it.id ? l.it : null)}) stock is insufficient`); });
   if (p.payMode === 'Split' && num(p.pay.cash) + num(p.pay.upi) + num(p.pay.card) > c.total) throw new Error('Split payments exceed total');
   const cust = S.customers.find(x => x.id === p.cust);
   if (c.pay.due > 0 && !cust) throw new Error('Select a saved customer for due (বাকি) bills');
   const t = today(), n = S.sales.filter(s => s.date === t).length + 1;
-  const lines = c.lines.map(l => ({ itemId: l.itemId, name: l.name || l.it.name, size: l.size, vlabel: lineLbl(l, l.it.id ? l.it : null), qty: l.qty, price: num(l.price), mrp: num(l.mrp), disc: l.disc, net: Math.round(l.net * c.ratio * 100) / 100, gst: num(l.it.gst), cost: costOf(l.it, l.size) }));
-  const cost = sum(lines, l => l.cost * l.qty), given = num(p.tendered), change = given > 0 && c.pay.cash > 0 ? Math.max(0, given - c.pay.cash) : 0;
-  const sale = { no: 'INV' + t.replace(/-/g, '').slice(2) + '-' + String(n).padStart(3, '0'), date: t, ts: Date.now(), customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || '', customerPin: cust?.pin || '', lines, subtotal: c.sub, billDisc: c.bd, exchAdj: c.exch, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, payMode: p.payMode, tendered: given, change, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: 'pos', by: S.user.name };
+  const lines = c.lines.map(l => ({ itemId: l.itemId, name: l.name || l.it.name, size: l.size, vlabel: lineLbl(l, l.it.id ? l.it : null), qty: l.qty, free: num(l.free), price: num(l.price), mrp: num(l.mrp), disc: l.disc, net: Math.round(l.net * c.ratio * 100) / 100, gst: num(l.it.gst), cost: costOf(l.it, l.size) }));
+  const cost = sum(lines, l => l.cost * (l.qty + num(l.free))), given = num(p.tendered), change = given > 0 && c.pay.cash > 0 ? Math.max(0, given - c.pay.cash) : 0;
+  const sale = { no: 'INV' + t.replace(/-/g, '').slice(2) + '-' + String(n).padStart(3, '0'), date: t, ts: Date.now(), customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || '', customerPin: cust?.pin || '', lines, subtotal: c.sub, billDisc: c.bd, exchAdj: c.exch, charges: (p.charges || []).map(x => ({ name: x.name, amt: num(x.amt) })), extra: c.ex, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, payMode: p.payMode, tendered: given, change, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: 'pos', by: S.user.name };
   const b = writeBatch(db), sref = doc(scol('sales'));
   b.set(sref, sale);
-  c.lines.forEach(l => stockOp(b, l.it, l.size, -l.qty));
+  c.lines.forEach(l => stockOp(b, l.it, l.size, -(l.qty + num(l.free))));
   if (c.pay.due > 0) b.update(sdoc('customers', cust.id), { due: increment(c.pay.due) });
   await b.commit();
   A.posClear();
@@ -1101,17 +1156,17 @@ function invoiceHTML(s, fmt) {
   if (th) {
     head = `<tr><th>Item</th><th class="c">Qty</th>${V.sell ? '<th class="r">Rate</th>' : ''}<th class="r">Amt</th></tr>`;
     rows = s.lines.map(l => { const sub = [V.mrp && num(l.mrp) ? 'MRP ' + num(l.mrp) : '', V.disc && num(l.disc) ? 'disc −' + money(l.disc) : ''].filter(Boolean).join(' • ');
-      return `<tr><td>${img(l)}${esc(l.name)} (${lbl(l)})${sub ? '<br><small>' + sub + '</small>' : ''}</td><td class="c">${l.qty}</td>${V.sell ? `<td class="r">${num(l.price)}</td>` : ''}<td class="r">${net(l).toFixed(2)}</td></tr>`; }).join('');
+      return `<tr><td>${img(l)}${esc(l.name)} (${lbl(l)})${sub ? '<br><small>' + sub + '</small>' : ''}</td><td class="c">${l.qty}${num(l.free) ? '<br><small>+' + l.free + ' free</small>' : ''}</td>${V.sell ? `<td class="r">${num(l.price)}</td>` : ''}<td class="r">${net(l).toFixed(2)}</td></tr>`; }).join('');
   } else {
     head = `<tr><th>Item</th><th class="c">Qty</th>${V.mrp ? '<th class="r">MRP</th>' : ''}${V.sell ? '<th class="r">Rate</th>' : ''}${V.disc ? '<th class="r">Disc</th>' : ''}<th class="r">Amount</th></tr>`;
-    rows = s.lines.map(l => `<tr><td>${img(l)}${esc(l.name)}<br><small>${lbl(l)}</small></td><td class="c">${l.qty}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? num(l.mrp).toFixed(2) : '-'}</td>` : ''}${V.sell ? `<td class="r">${num(l.price).toFixed(2)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? num(l.disc).toFixed(2) : '-'}</td>` : ''}<td class="r">${net(l).toFixed(2)}</td></tr>`).join('');
+    rows = s.lines.map(l => `<tr><td>${img(l)}${esc(l.name)}<br><small>${lbl(l)}</small></td><td class="c">${l.qty}${num(l.free) ? '<br><small>+' + l.free + ' free</small>' : ''}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? num(l.mrp).toFixed(2) : '-'}</td>` : ''}${V.sell ? `<td class="r">${num(l.price).toFixed(2)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? num(l.disc).toFixed(2) : '-'}</td>` : ''}<td class="r">${net(l).toFixed(2)}</td></tr>`).join('');
   }
   const paid = ['cash', 'upi', 'card'].filter(k => num(s.payments?.[k])).map(k => k.toUpperCase() + ' ' + money(s.payments[k])).join(', ') || '-';
   const method = s.payMode ? ({ Cash: 'Cash', Card: 'Card (Credit/Debit)', UPI: 'UPI / Online', Due: 'Due (বাকি)', Split: 'Split' }[s.payMode] || s.payMode) : '';
   return `<div class="inv ${cls}"><div class="c"><b style="font-size:${th ? 14 : 20}px">${esc(st.storeName)}</b>${PS.header ? '<br>' + esc(PS.header) : ''}${st.tagline ? '<br>' + esc(st.tagline) : ''}${st.address ? '<br>' + esc(st.address) : ''}${st.phone ? '<br>Ph: ' + esc(st.phone) : ''}${st.gstin ? '<br>GSTIN: ' + esc(st.gstin) : ''}</div><hr>
   <div>Bill: <b>${esc(s.no)}</b><br>Date: ${fdt(s.ts)}<br>Customer: ${esc(s.customerName)} ${esc(s.customerPhone)}${s.customerPin ? '<br>PIN: ' + esc(s.customerPin) : ''}</div><hr>
   <table><thead>${head}</thead><tbody>${rows}</tbody></table><hr>
-  <table><tr><td>Total Quantity</td><td class="r">${T.qty} pcs</td></tr><tr><td>Total MRP</td><td class="r">${money(T.mrp)}</td></tr><tr><td>Subtotal</td><td class="r">${money(s.subtotal)}</td></tr>${num(s.billDisc) ? `<tr><td>Discount</td><td class="r">− ${money(s.billDisc)}</td></tr>` : ''}${num(s.exchAdj) ? `<tr><td>Exchange / Return adj.</td><td class="r">− ${money(s.exchAdj)}</td></tr>` : ''}${num(s.delivery) ? `<tr><td>Delivery</td><td class="r">${money(s.delivery)}</td></tr>` : ''}${T.saved > 0 ? `<tr><td><b>Total Discount / Saved</b></td><td class="r"><b>${money(T.saved)}</b></td></tr>` : ''}<tr><td colspan="2" style="font-size:${th ? 14 : 16}px"><b>FINAL PRICE</b> <b style="float:right">${money(s.total)}</b></td></tr>
+  <table><tr><td>Total Quantity</td><td class="r">${T.qty} pcs</td></tr><tr><td>Total MRP</td><td class="r">${money(T.mrp)}</td></tr><tr><td>Subtotal</td><td class="r">${money(s.subtotal)}</td></tr>${num(s.billDisc) ? `<tr><td>Discount</td><td class="r">− ${money(s.billDisc)}</td></tr>` : ''}${num(s.exchAdj) ? `<tr><td>Exchange / Return adj.</td><td class="r">− ${money(s.exchAdj)}</td></tr>` : ''}${num(s.delivery) ? `<tr><td>Delivery</td><td class="r">${money(s.delivery)}</td></tr>` : ''}${(s.charges || []).map(x => `<tr><td>${esc(x.name)}</td><td class="r">${money(x.amt)}</td></tr>`).join('')}${T.saved > 0 ? `<tr><td><b>Total Discount / Saved</b></td><td class="r"><b>${money(T.saved)}</b></td></tr>` : ''}<tr><td colspan="2" style="font-size:${th ? 14 : 16}px"><b>FINAL PRICE</b> <b style="float:right">${money(s.total)}</b></td></tr>
   <tr><td>GST included</td><td class="r">${money(s.tax)}</td></tr></table><hr>
   <div>${method ? 'Payment: <b>' + esc(method) + '</b><br>' : ''}Paid: ${paid}${num(s.payments?.due) ? '<br><b>Due (বাকি): ' + money(s.payments.due) + '</b>' : ''}${num(s.tendered) ? `<br>Cash received: ${money(s.tendered)}<br><b>Change returned: ${money(s.change)}</b>` : ''}</div><hr>
   <div class="c">${esc(st.footer)}${st.footer && PS.footer ? '<br>' : ''}${esc(PS.footer)}</div></div>`;
@@ -1149,7 +1204,7 @@ A.custSave = fromPos => run(async () => {
   if (ex) { id = ex.id; toast('A customer with this phone already exists — selected', 'info'); }
   else { const d = { name, phone, address: val('cu_a').trim(), pin, due: 0, createdAt: Date.now() }; id = (await addDoc(scol('customers'), d)).id; S.customers.push({ id, ...d }); toast('Customer added'); }
   if (fromPos) S.pos.cust = id;
-  closeModal(); if (fromPos && $('#posCart')) $('#posCart').innerHTML = posCartHTML();
+  closeModal(); if (fromPos && $('#posCart')) posRender();
 });
 
 /* ---- Sales Return / Exchange ---- */
@@ -2287,8 +2342,24 @@ A.sysSave = () => run(async () => {
   await setDoc(doc(db, 'public_config', 'system'), d); Object.assign(PAYMENT, { supportWhatsapp: d.supportWhatsapp, upiId: d.upiId, qrImage: d.qrImage, bankInfo: d.bankInfo }); REMIND_DAYS = d.remindDays; toast('Admin settings saved');
 });
 
+/* ===================== PUBLIC RECEIPT PAGE  (?store=ID&view=receipt&r=RECEIPT_ID) ===================== */
+let RC = null;
+A.rcPrint = () => { if (RC) printHTML(invoiceHTML(RC.sale, '80'), '80'); };
+async function startReceipt() {
+  const msg = (t, m) => { $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6 text-center"><div><div class="text-5xl mb-2">🧾</div><div class="text-lg font-bold">${t}</div><p class="text-sm text-slate-500 mt-1">${m}</p></div></div>`; };
+  const rid = (params.get('r') || '').trim();
+  if (!SID || !rid) return msg('Invalid receipt link', 'Please ask the shop for the correct receipt link.');
+  $('#app').innerHTML = '<div class="p-10 text-center text-slate-500">Loading receipt…</div>';
+  try {
+    const d = await getDoc(sdoc('receipts', rid));
+    if (!d.exists()) return msg('Receipt not found', 'This receipt link is not valid.');
+    RC = d.data(); S.settings = { ...DEF_SETTINGS, ...(RC.store || {}) }; document.title = 'Receipt ' + RC.sale.no + ' — ' + S.settings.storeName;
+    $('#app').innerHTML = `<div class="min-h-screen bg-slate-100 py-4 px-2"><div class="max-w-md mx-auto"><div class="flex justify-center mb-3"><button class="${BP}" onclick="A.rcPrint()">🖨 Print / Save as PDF</button></div><div class="bg-white shadow mx-auto overflow-auto" style="width:fit-content;max-width:100%;padding:10px">${invoiceHTML(RC.sale, '80')}</div></div></div>`;
+  } catch (e) { console.error(e); msg('Receipt not available', 'This receipt could not be opened right now.'); }
+}
+
 /* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
 /* public (non-secret) config: relay URL + automation switches, payment / support details */
 onSnapshot(doc(db, 'public_config', 'whatsapp'), d => { S.waPub = d.exists() ? d.data() : {}; if (!S.user && $('#lgForm') && S.loginMode !== 'p' && !val('lgId') && !val('lgPw')) renderLogin(); }, () => { });
 onSnapshot(doc(db, 'public_config', 'system'), d => { if (!d.exists()) return; const x = d.data(); Object.assign(PAYMENT, { supportWhatsapp: x.supportWhatsapp || '', upiId: x.upiId || '', qrImage: x.qrImage || '', bankInfo: x.bankInfo || '' }); if (num(x.remindDays) > 0) REMIND_DAYS = num(x.remindDays); }, () => { });
-if (view === 'shop') startShop(); else { onAuthStateChanged(auth, handleUser); }
+if (view === 'shop') startShop(); else if (view === 'receipt') startReceipt(); else { onAuthStateChanged(auth, handleUser); }

@@ -149,6 +149,12 @@ service cloud.firestore {
         allow create: if can2(sid, 'canCreateBill', 'canManageOrders');
         allow update, delete: if ownerLive(sid);
       }
+      match /receipts/{rid} {                                // public bill copy opened from the WhatsApp link (id is a random 20-char secret; no listing)
+        allow get: if live(sid);
+        allow list: if false;
+        allow create: if can1(sid, 'canCreateBill');
+        allow update, delete: if ownerLive(sid);
+      }
       match /returns/{id} {
         allow read: if member(sid);
         allow create: if can1(sid, 'canCreateBill');
