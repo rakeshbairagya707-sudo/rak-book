@@ -117,7 +117,7 @@ function copyVal(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : 
 const LS = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v === null || v === undefined ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
 const DEF_PS = { paper: '', header: '', footer: 'Thank You! Visit Again', autoPrint: true, bcMode: 'die', bcSize: '50x25', bcCw: 50, bcCh: 25, bcCols: 2, bcGapH: 2, bcGapV: 2, bcMT: 8, bcML: 8, bcA4Cols: 3, bcFields: { store: true, name: true, variant: true, code: true, mrp: true, price: true } };
 let PS = { ...DEF_PS, ...LS.get('printSettings', {}) }; PS.bcFields = { ...DEF_PS.bcFields, ...(PS.bcFields || {}) };
-const VIEW = { img: true, mrp: true, sell: true, disc: true, ...LS.get('posView', {}) };   // POS "Display" tick marks
+const VIEW = { sno: true, img: true, mrp: true, sell: true, disc: true, ...LS.get('posView', {}) };   // POS "Display" tick marks
 const normPaper = f => ({ thermal: '80', '80': '80', '58': '58', a4: 'a4', a5: 'a5' }[String(f).toLowerCase()] || '80');
 const paperSize = () => normPaper(PS.paper || S.settings.invoiceFormat);
 const paperOpts = cur => [['58', '58mm Thermal'], ['80', '80mm Thermal'], ['a4', 'A4'], ['a5', 'A5']].map(([v, l]) => `<option value="${v}" ${normPaper(cur) === v ? 'selected' : ''}>${l}</option>`).join('');
@@ -188,7 +188,7 @@ const DEF_SETTINGS = { storeName: 'My Garment Store', tagline: '', address: '', 
 const S = {
   user: null, page: 'dashboard', settings: { ...DEF_SETTINGS }, loaded: {},
   items: [], customers: [], suppliers: [], sales: [], returns: [], purchases: [], expenses: [], orders: [], users: [], duePays: [], supPays: [], cash: {},
-  pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0 }, bc: null,
+  pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, showProfit: false, colOpen: false }, bc: null,
   inv: { q: '', cat: '' }, ordF: 'Pending', expTab: 'exp', cashDate: today(), dueQ: '', userF: 'all',
   rep: { tab: 'sales', from: addDays(today(), -30), to: today() },
   chart: null,
@@ -856,9 +856,9 @@ document.addEventListener('keydown', e => {
 
 /* ---- display options (tick marks, remembered in localStorage) ---- */
 function viewBarHTML() {
-  return `<div class="flex flex-wrap items-center gap-3 text-xs bg-slate-50 border rounded-lg px-3 py-2 mb-3"><b class="text-slate-600">👁 Display:</b>${[['img', 'Image'], ['mrp', 'MRP'], ['sell', 'Sell Price'], ['disc', 'Discount']].map(([k, l]) => `<label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" ${VIEW[k] ? 'checked' : ''} onchange="A.posView('${k}',this.checked)"> ${l}</label>`).join('')}</div>`;
+  return `<div class="flex flex-wrap items-center gap-3 text-xs bg-slate-50 border rounded-lg px-3 py-2 mb-3"><b class="text-slate-600">👁 Display:</b>${[['sno', 'S.No.'], ['img', 'Image'], ['mrp', 'MRP'], ['sell', 'Rate'], ['disc', 'Discount']].map(([k, l]) => `<label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" ${VIEW[k] ? 'checked' : ''} onchange="A.posView('${k}',this.checked)"> ${l}</label>`).join('')}</div>`;
 }
-A.posView = (k, v) => { VIEW[k] = !!v; LS.set('posView', VIEW); const g = $('#posGrid'); if (g) g.innerHTML = posResults(); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML(); };
+A.posView = (k, v) => { VIEW[k] = !!v; LS.set('posView', VIEW); const vb = $('#posView'); if (vb) vb.innerHTML = viewBarHTML(); const g = $('#posGrid'); if (g) g.innerHTML = posResults(); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML(); };
 
 /* ---- search results (nothing is listed until the user searches / scans) ---- */
 function posResults() {
@@ -905,7 +905,7 @@ A.posBD = v => { S.pos.billDisc = Math.max(0, num(v)); posLive(); };
 A.posQD = (v, t) => { S.pos.billDisc = num(v); S.pos.discType = t; $('#posCart').innerHTML = posCartHTML(); };
 A.posNum = (k, v) => { S.pos[k] = Math.max(0, num(v)); posLive(); };
 A.posGiven = n => { S.pos.tendered = n === 'exact' ? posCalc().pay.cash : n; const e = $('#posGiven'); if (e) e.value = S.pos.tendered || ''; posLive(); };
-A.posClear = () => { Object.assign(S.pos, { cart: [], billDisc: 0, cust: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0 }); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML(); };
+A.posClear = () => { Object.assign(S.pos, { cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0 }); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML(); };
 A.posApplyCredit = n => { S.pos.exch = num(n); closeModal(); if (S.page !== 'pos') A.go('pos'); else $('#posCart').innerHTML = posCartHTML(); toast('Exchange credit ' + money(n) + ' applied to the current bill', 'info'); };
 
 A.posEdit = i => {
@@ -945,26 +945,34 @@ function posCalc() {
   if (m === 'Cash') pay = { cash: total, upi: 0, card: 0, due: 0 }; else if (m === 'UPI') pay = { cash: 0, upi: total, card: 0, due: 0 };
   else if (m === 'Card') pay = { cash: 0, upi: 0, card: total, due: 0 }; else if (m === 'Due') pay = { cash: 0, upi: 0, card: 0, due: total };
   else { const c = num(p.pay.cash), u = num(p.pay.upi), k = num(p.pay.card); pay = { cash: c, upi: u, card: k, due: Math.max(0, total - c - u - k) }; }
-  return { lines, sub, bd, exch, excess: exchRaw - exch, total, ratio, tax, pay, mrpTotal };
+  const rb = sub ? (sub - bd) / sub : 1;
+  lines.forEach(l => { l.lcost = costOf(l.it, l.size) * l.qty; l.eff = l.net * rb; l.profit = l.eff - l.lcost; });
+  const pl = lines.filter(l => l.lcost > 0), profit = sum(pl, l => l.profit), pbase = sum(pl, l => l.eff);
+  return { lines, sub, bd, exch, excess: exchRaw - exch, total, ratio, tax, pay, mrpTotal, qty: sum(lines, l => l.qty), saved: Math.max(0, mrpTotal - (sub - bd)), profit, pbase, pMissing: lines.length - pl.length };
 }
 const savedTxt = l => { const s = num(l.mrp) * l.qty - l.net; return s > 0.5 ? 'saved ' + money(s) : ''; };
 function posLive() {
   const c = posCalc();
-  c.lines.forEach((l, i) => { const a = $('#la_' + i); if (a) a.textContent = money(l.net); const s = $('#ls_' + i); if (s) s.textContent = savedTxt(l); });
-  [['#posTot', posTotHTML(c)], ['#posDue', posDueHTML(c)], ['#posExchRes', posExchRes(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
+  c.lines.forEach((l, i) => { const a = $('#la_' + i); if (a) a.textContent = money(l.net); const s = $('#ls_' + i); if (s) s.textContent = savedTxt(l); const pp = $('#lp_' + i); if (pp) pp.innerHTML = profitCell(l); });
+  [['#posTot', posTotHTML(c)], ['#posSum', posSumHTML(c)], ['#posDue', posDueHTML(c)], ['#posExchRes', posExchRes(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
 }
+const profitCell = l => l.lcost > 0 && l.eff > 0 ? `<span class="${l.profit < 0 ? 'text-red-600' : 'text-emerald-700'} font-semibold">${money(l.profit)}</span><div class="text-[10px] opacity-70">${(l.profit / l.eff * 100).toFixed(1)}%</div>` : '<span class="text-slate-400">—</span>';
+const profitOn = () => S.pos.showProfit && can('canViewProfit');
 function posLinesHTML(c) {
-  const V = VIEW; if (!c.lines.length) return '<div class="text-slate-400 text-center py-8">Cart is empty — search or scan a product</div>';
-  return `<div class="scroll-x max-h-[48vh] overflow-y-auto"><table class="tbl text-xs"><thead><tr>${V.img ? '<th></th>' : ''}<th>Item</th><th>Qty</th>${V.mrp ? '<th>MRP 🔒</th>' : ''}${V.sell ? '<th>Sell ₹</th>' : ''}${V.disc ? '<th>Disc ₹/%</th>' : ''}<th class="text-right">Amount</th><th></th></tr></thead><tbody>${c.lines.map((l, i) => `<tr>${V.img ? `<td>${thumbImg(l.it.photo, 'w-10 h-10')}</td>` : ''}
+  const V = VIEW, pr = profitOn(); if (!c.lines.length) return '<div class="text-slate-400 text-center py-8">Cart is empty — search or scan a product</div>';
+  return `<div class="scroll-x max-h-[48vh] overflow-y-auto"><table class="tbl text-xs"><thead><tr>${V.sno ? '<th>S.No.</th>' : ''}${V.img ? '<th></th>' : ''}<th>Item / Description</th><th>Qty</th>${V.mrp ? '<th>MRP 🔒</th>' : ''}${V.sell ? '<th>Rate ₹</th>' : ''}${V.disc ? '<th>Discount ₹/%</th>' : ''}${pr ? '<th class="text-right">✂️ Profit</th>' : ''}<th class="text-right">Total</th><th></th></tr></thead><tbody>${c.lines.map((l, i) => `<tr>${V.sno ? `<td class="text-slate-500">${i + 1}</td>` : ''}${V.img ? `<td>${thumbImg(l.it.photo, 'w-10 h-10')}</td>` : ''}
     <td class="min-w-[110px]"><div class="font-semibold">${esc(l.name || l.it.name)}</div><span class="chip bg-slate-100">${esc(lineLbl(l, l.it.id ? l.it : null))}</span></td>
     <td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-12 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},1)">+</button></td>
     ${V.mrp ? `<td class="text-slate-500 whitespace-nowrap">${money(l.mrp)}</td>` : ''}
     ${V.sell ? `<td><input type="number" min="0" value="${num(l.price)}" oninput="A.posLine(${i},'price',this.value)" class="border rounded w-20 px-1 py-0.5"></td>` : ''}
     ${V.disc ? `<td><input type="text" value="${esc(l.dtxt)}" placeholder="₹ or %" oninput="A.posLine(${i},'dtxt',this.value)" class="border rounded w-16 px-1 py-0.5"></td>` : ''}
+    ${pr ? `<td class="text-right whitespace-nowrap" id="lp_${i}">${profitCell(l)}</td>` : ''}
     <td class="text-right whitespace-nowrap"><b id="la_${i}">${money(l.net)}</b><div id="ls_${i}" class="text-[10px] text-emerald-600">${savedTxt(l)}</div></td>
     <td class="whitespace-nowrap"><button title="Edit item" onclick="A.posEdit(${i})">✏️</button> <button class="text-red-500" title="Remove" onclick="A.posRm(${i})">✕</button></td></tr>`).join('')}</tbody></table></div>`;
 }
-const posTotHTML = c => `<div class="text-sm space-y-1"><div class="flex justify-between"><span>Subtotal</span><span>${money(c.sub)}</span></div><div class="flex justify-between"><span>Bill discount</span><span>− ${money(c.bd)}</span></div>${c.exch > 0 ? `<div class="flex justify-between text-emerald-700"><span>Exchange / Return credit</span><span>− ${money(c.exch)}</span></div>` : ''}<div class="flex justify-between text-xs text-slate-500"><span>incl. GST</span><span>${money(c.tax)}</span></div>${c.mrpTotal > c.sub ? `<div class="flex justify-between text-xs text-emerald-600"><span>Total saved vs MRP</span><span>${money(c.mrpTotal - c.total)}</span></div>` : ''}
+/* summary line under the table: Total Qty / Total MRP / Total Discount (vs MRP) / Final Price */
+const posSumHTML = c => `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs bg-slate-50 border rounded-lg p-2"><div><div class="text-slate-500">Total Quantity</div><b class="text-base">${c.qty} pcs</b></div><div><div class="text-slate-500">Total MRP</div><b class="text-base">${money(c.mrpTotal)}</b></div><div><div class="text-slate-500">Total Discount</div><b class="text-base text-emerald-700">${money(c.saved)}</b></div><div><div class="text-slate-500">Final Price</div><b class="text-base text-indigo-700">${money(c.total)}</b></div></div>${profitOn() ? `<div class="mt-2 text-xs rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 flex flex-wrap justify-between gap-1"><span>✂️ Profit margin (selling − cost)${c.pMissing ? ` <span class="text-slate-500">• ${c.pMissing} item(s) without cost excluded</span>` : ''}</span><b class="${c.profit < 0 ? 'text-red-600' : 'text-emerald-700'}">${money(c.profit)}${c.pbase > 0 ? ' (' + (c.profit / c.pbase * 100).toFixed(1) + '%)' : ''}</b></div>` : ''}`;
+const posTotHTML = c => `<div class="text-sm space-y-1"><div class="flex justify-between"><span>Subtotal</span><span>${money(c.sub)}</span></div><div class="flex justify-between"><span>Bill discount</span><span>− ${money(c.bd)}</span></div>${c.exch > 0 ? `<div class="flex justify-between text-emerald-700"><span>Exchange / Return credit</span><span>− ${money(c.exch)}</span></div>` : ''}<div class="flex justify-between text-xs text-slate-500"><span>incl. GST</span><span>${money(c.tax)}</span></div>${c.saved > 0 ? `<div class="flex justify-between text-xs text-emerald-600"><span>Total saved vs MRP</span><span>${money(c.saved)}</span></div>` : ''}
   <div class="flex justify-between text-xl font-bold text-indigo-700"><span>TOTAL</span><span>${money(c.total)}</span></div></div>`;
 const posDueHTML = c => c.pay.due > 0 ? `<div class="text-sm text-red-600 font-semibold mb-2">Due (বাকি): ${money(c.pay.due)} ${S.pos.cust ? '' : '— select a customer'}</div>` : '';
 function posExchRes(c) {
@@ -976,8 +984,10 @@ function posExchRes(c) {
 }
 function posCartHTML() {
   const c = posCalc(), p = S.pos;
-  return card(`<div class="flex justify-between items-center mb-2"><div class="font-bold">🛒 Cart (${p.cart.length})</div><button class="text-xs text-red-500" onclick="A.posClear()">Clear</button></div>
-  <div id="posLines" class="mb-3">${posLinesHTML(c)}</div>
+  return card(`<div class="flex flex-wrap justify-between items-center gap-1 mb-2"><div class="font-bold">🛒 Cart (${p.cart.length})</div><div class="flex flex-wrap items-center gap-1 text-xs"><button class="${BG} !py-1 !px-2" onclick="A.posHold()">⏸ Hold / Draft</button><button class="${BG} !py-1 !px-2" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-1 !px-2" onclick="A.posCols()">⚙ Customize Columns</button><button class="${BG} !py-1 !px-2 ${p.showProfit ? '!bg-amber-200' : ''}" title="Show / hide profit margin" onclick="A.posProfit()">✂️</button><button class="text-red-500 px-1" onclick="A.posClear()">Clear</button></div></div>
+  ${p.colOpen ? viewBarHTML() : ''}
+  <div id="posLines" class="mb-2">${posLinesHTML(c)}</div>
+  <div id="posSum" class="mb-3">${posSumHTML(c)}</div>
   <div class="grid grid-cols-2 gap-2 mb-2"><div><label class="${LBL}">Customer</label><select class="${IN}" onchange="A.posSet('cust',this.value)"><option value="">Walk-in</option>${S.customers.map(x => `<option value="${x.id}" ${p.cust === x.id ? 'selected' : ''}>${esc(x.name)} ${esc(x.phone)}</option>`).join('')}</select></div>
   <div><label class="${LBL}">Bill Discount <kbd>F6</kbd></label><div class="flex"><input id="posBD" type="number" min="0" class="${IN} rounded-r-none" value="${p.billDisc || ''}" oninput="A.posBD(this.value)"><select class="border rounded-r-lg px-1 text-sm" onchange="A.posSet('discType',this.value)"><option ${p.discType === '₹' ? 'selected' : ''}>₹</option><option ${p.discType === '%' ? 'selected' : ''}>%</option></select></div></div></div>
   <div class="flex flex-wrap gap-1 mb-2 text-xs items-center"><span class="text-slate-500">Quick discount:</span>${[['5', '%'], ['10', '%'], ['15', '%'], ['20', '%'], ['50', '₹'], ['100', '₹']].map(([v, t]) => `<button class="sz" onclick="A.posQD('${v}','${t}')">${t === '₹' ? '₹' + v : v + '%'}</button>`).join('')}<button class="sz" onclick="A.posQD('0','₹')">✕ none</button></div>
@@ -993,6 +1003,70 @@ function posCartHTML() {
     <div id="posExchRes" class="mt-2">${posExchRes(c)}</div></div>
   <button class="${BGR} w-full py-3 text-base" ${can('canCreateBill') && c.lines.length ? '' : 'disabled style="opacity:.5"'} onclick="A.posCheckout()">✔ Save Bill &amp; Print <kbd>F9</kbd></button>`);
 }
+
+/* ---- Hold / Draft bills (kept per store in this browser's localStorage) ---- */
+const heldKey = () => 'heldBills_' + SID;
+const heldBills = () => LS.get(heldKey(), []);
+function holdSnapshot(note) {
+  const p = S.pos, c = posCalc(), cu = S.customers.find(x => x.id === p.cust);
+  return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), note: note || '', custName: cu?.name || 'Walk-in', total: c.total, qty: c.qty, cart: JSON.parse(JSON.stringify(p.cart)), cust: p.cust, billDisc: p.billDisc, discType: p.discType, payMode: p.payMode, pay: { ...p.pay }, exch: p.exch, tendered: p.tendered };
+}
+A.posCols = () => { S.pos.colOpen = !S.pos.colOpen; $('#posCart').innerHTML = posCartHTML(); };
+A.posProfit = () => { if (!can('canViewProfit')) return toast('You do not have permission to view profit', 'err'); S.pos.showProfit = !S.pos.showProfit; $('#posCart').innerHTML = posCartHTML(); };
+A.posHold = () => {
+  if (!S.pos.cart.length) return toast('Cart is empty — nothing to hold', 'err');
+  const cu = S.customers.find(x => x.id === S.pos.cust);
+  modal('⏸ Hold bill / Save as draft', `<div class="text-sm text-slate-600 mb-2">${cu ? 'Customer: <b>' + esc(cu.name) + '</b> • ' : ''}${S.pos.cart.length} line(s) • <b>${money(posCalc().total)}</b></div><label class="${LBL}">Note (optional)</label><input id="hb_n" class="${IN}" placeholder="e.g. red kurti customer, will return in 10 min" autocomplete="off" onkeydown="if(event.key==='Enter')A.posHoldSave()"><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.posHoldSave()">Hold &amp; start new bill</button></div>`);
+  setTimeout(() => { const e = $('#hb_n'); if (e) e.focus(); }, 60);
+};
+A.posHoldSave = () => { const l = heldBills(); l.unshift(holdSnapshot(val('hb_n').trim())); LS.set(heldKey(), l.slice(0, 50)); closeModal(); A.posClear(); toast('Bill held — start the next customer'); };
+A.heldList = () => {
+  const l = heldBills();
+  modal(`📋 Held Bills (${l.length})`, l.length ? `<div class="space-y-2">${l.map(h => `<div class="border rounded-xl p-3 flex items-center gap-3"><div class="min-w-0 flex-1 cursor-pointer" onclick="A.heldLoad('${h.id}')"><div class="font-semibold text-sm truncate">${esc(h.custName)}${h.note ? ' — ' + esc(h.note) : ''}</div><div class="text-xs text-slate-500">${fdt(h.ts)} • ${h.qty} pcs</div></div><div class="font-bold text-indigo-700">${money(h.total)}</div><button class="${BP} !py-1" onclick="A.heldLoad('${h.id}')">Load</button><button class="${BR} !py-1" title="Delete" onclick="A.heldDel('${h.id}')">🗑</button></div>`).join('')}</div><p class="text-xs text-slate-500 mt-3">Stock is not reserved while a bill is on hold; quantities are re-checked against current stock when you load it.</p>` : '<div class="text-center text-slate-400 py-6">No held bills</div>');
+};
+A.heldDel = id => { LS.set(heldKey(), heldBills().filter(x => x.id !== id)); A.heldList(); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML(); };
+A.heldLoad = id => {
+  let l = heldBills(); const h = l.find(x => x.id === id); if (!h) return;
+  l = l.filter(x => x.id !== id);
+  if (S.pos.cart.length) l.unshift(holdSnapshot('Auto-held when another bill was loaded'));   // never lose the current cart
+  LS.set(heldKey(), l.slice(0, 50));
+  let cut = false;
+  const cart = (h.cart || []).map(x => { const st = keepStock(x); if (st <= 0) { cut = true; return null; } if (x.qty > st) { x.qty = st; cut = true; } return x; }).filter(Boolean);
+  Object.assign(S.pos, { cart, cust: h.cust || '', billDisc: h.billDisc || 0, discType: h.discType || '₹', payMode: h.payMode || 'Cash', pay: h.pay || { cash: 0, upi: 0, card: 0 }, exch: h.exch || 0, tendered: h.tendered || 0 });
+  closeModal(); const c = $('#posCart'); if (c) c.innerHTML = posCartHTML();
+  toast(cut ? 'Held bill loaded — some quantities were reduced to current stock' : 'Held bill loaded', cut ? 'info' : 'ok');
+};
+
+/* ---- bill totals shared by invoice + WhatsApp (works for saved sales too) ---- */
+const LAST = {};                                    // the bill just saved (so the preview never waits for the Firestore snapshot)
+const getSale = id => S.sales.find(x => x.id === id) || (LAST.sale && LAST.sale.id === id ? LAST.sale : null);
+const lineAmt = l => Math.max(0, num(l.price) * l.qty - num(l.disc));
+const billTot = s => { const qty = sum(s.lines, l => l.qty), mrp = sum(s.lines, l => (num(l.mrp) || num(l.price)) * l.qty); return { qty, mrp, saved: Math.max(0, mrp - (num(s.subtotal) - num(s.billDisc))) }; };
+const billWaText = s => {
+  const T = billTot(s), st = S.settings, method = s.payMode || '';
+  return [`🧾 *${st.storeName}*`, st.phone ? 'Ph: ' + st.phone : null, 'Bill No: ' + s.no, 'Date: ' + fdt(s.ts), s.customerName && s.customerName !== 'Walk-in' ? 'Customer: ' + s.customerName : null, '', 'Items:',
+    ...s.lines.map((l, n) => `${n + 1}. ${l.name} (${lineLbl(l, itemOf(l))}) × ${l.qty} = ${money(lineAmt(l))}`), '',
+    'Total Quantity: ' + T.qty + ' pcs', 'Total MRP: ' + money(T.mrp), T.saved > 0 ? 'Total Discount / Saved: ' + money(T.saved) : null, num(s.exchAdj) ? 'Exchange adj.: − ' + money(s.exchAdj) : null,
+    '*Final Price: ' + money(s.total) + '*', method ? 'Payment: ' + method : null, num(s.payments?.due) ? 'Due (বাকি): ' + money(s.payments.due) : null, '',
+    S.store && featOn('online') ? 'Shop online: ' + storeLink() : null, 'Thank you! Visit again 🙏'].filter(x => x !== null).join('\n');
+};
+A.invWa = id => run(async () => {
+  const s = getSale(id); if (!s) throw new Error('Bill not found yet, try again');
+  const ph = val('ip_ph').trim(); if (ph.replace(/\D/g, '').length < 10) throw new Error('Enter a valid WhatsApp number');
+  const text = billWaText(s);
+  if (waOn('receipt') && featOn('whatsapp')) {                       // WhatsApp automation API configured → send automatically
+    try { await waRelay({ action: 'send', to: waPhone(ph), text, storeId: SID, kind: 'receipt' }); return toast('Invoice sent on WhatsApp'); }
+    catch (e) { console.error(e); toast('Auto-send failed — opening WhatsApp instead', 'info'); }
+  }
+  if (!window.open(wa(ph, text), '_blank')) toast('Pop-up blocked — allow pop-ups to open WhatsApp', 'err');   // fallback: wa.me with the ready message
+});
+A.setDefaultPaper = f => run(async () => {
+  f = normPaper(f); PS.paper = f; LS.set('printSettings', PS);
+  const nm = { '58': 'Thermal 58mm', '80': 'Thermal 80mm', a4: 'A4', a5: 'A5' }[f];
+  if (isOwner()) { await setDoc(sdoc('meta', 'settings'), { invoiceFormat: f }, { merge: true }); S.settings.invoiceFormat = f; toast('Default invoice size: ' + nm + ' (saved in store settings)'); }
+  else toast('Default invoice size: ' + nm + ' (saved on this device — only the owner can change the store default)', 'info');
+  if (IPV.id) A.invPreview(IPV.id, f, IPV.fresh);
+});
 
 /* ---- checkout ---- */
 A.posCheckout = () => run(async () => {
@@ -1013,15 +1087,14 @@ A.posCheckout = () => run(async () => {
   if (c.pay.due > 0) b.update(sdoc('customers', cust.id), { due: increment(c.pay.due) });
   await b.commit();
   A.posClear();
-  modal('✅ Bill Saved — ' + sale.no, `<div class="text-center space-y-3"><div class="text-3xl font-bold text-indigo-700">${money(sale.total)}</div>${change > 0 ? `<div class="text-lg font-bold text-emerald-700">Return change to customer: ${money(change)}</div>` : ''}
-    <div class="flex flex-wrap gap-2 justify-center items-center"><select id="bs_f" class="border rounded-lg px-2 py-2 text-sm">${paperOpts(paperSize())}</select><button class="${BP}" onclick="A.printSale('${sref.id}',val('bs_f'))">🖨 Print Invoice</button><button class="${BG}" onclick="A.invPreview('${sref.id}',val('bs_f'))">👁 Preview</button>
-    ${sale.customerPhone ? `<a class="${BGR}" target="_blank" href="${wa(sale.customerPhone, `Thank you for shopping at ${S.settings.storeName}! Bill ${sale.no}: ${money(sale.total)}.`)}">WhatsApp</a>` : ''}${sale.customerPhone && waOn('receipt') && featOn('whatsapp') ? `<button class="${BGR}" onclick="A.autoReceipt('${sref.id}')">📲 Auto-send receipt</button>` : ''}<button class="${BG}" onclick="A.closeModal()">New Bill</button></div></div>`);
-  setTimeout(() => { if ($('#modal')) { if (PS.autoPrint) A.printSale(sref.id, paperSize()); else A.invPreview(sref.id, paperSize()); } }, 400);
+  LAST.sale = { id: sref.id, ...sale };
+  A.invPreview(sref.id, paperSize(), true);                          // preview first — never closes straight away
+  if (PS.autoPrint) setTimeout(() => { if ($('#modal')) A.printSale(sref.id, paperSize()); }, 500);
 });
 
 /* ---- invoice (58mm / 80mm thermal, A4, A5) — follows the Display tick marks ---- */
 function invoiceHTML(s, fmt) {
-  const p = normPaper(fmt), th = p === '58' || p === '80', cls = p === '58' ? 'inv-t58' : p === '80' ? 'inv-thermal' : p === 'a5' ? 'inv-a5' : 'inv-a4', st = S.settings, V = VIEW, sz = th ? 22 : 30;
+  const p = normPaper(fmt), th = p === '58' || p === '80', cls = p === '58' ? 'inv-t58' : p === '80' ? 'inv-thermal' : p === 'a5' ? 'inv-a5' : 'inv-a4', st = S.settings, V = VIEW, sz = th ? 22 : 30, T = billTot(s);
   const img = l => { if (!V.img) return ''; const src = l.photo || itemOf(l)?.photo; return src ? `<img src="${esc(src)}" style="width:${sz}px;height:${sz}px;object-fit:cover;vertical-align:middle;margin-right:3px">` : ''; };
   const net = l => Math.max(0, num(l.price) * l.qty - num(l.disc)), lbl = l => esc(lineLbl(l, itemOf(l)));
   let head, rows;
@@ -1038,16 +1111,21 @@ function invoiceHTML(s, fmt) {
   return `<div class="inv ${cls}"><div class="c"><b style="font-size:${th ? 14 : 20}px">${esc(st.storeName)}</b>${PS.header ? '<br>' + esc(PS.header) : ''}${st.tagline ? '<br>' + esc(st.tagline) : ''}${st.address ? '<br>' + esc(st.address) : ''}${st.phone ? '<br>Ph: ' + esc(st.phone) : ''}${st.gstin ? '<br>GSTIN: ' + esc(st.gstin) : ''}</div><hr>
   <div>Bill: <b>${esc(s.no)}</b><br>Date: ${fdt(s.ts)}<br>Customer: ${esc(s.customerName)} ${esc(s.customerPhone)}${s.customerPin ? '<br>PIN: ' + esc(s.customerPin) : ''}</div><hr>
   <table><thead>${head}</thead><tbody>${rows}</tbody></table><hr>
-  <table><tr><td>Subtotal</td><td class="r">${money(s.subtotal)}</td></tr>${num(s.billDisc) ? `<tr><td>Discount</td><td class="r">− ${money(s.billDisc)}</td></tr>` : ''}${num(s.exchAdj) ? `<tr><td>Exchange / Return adj.</td><td class="r">− ${money(s.exchAdj)}</td></tr>` : ''}${num(s.delivery) ? `<tr><td>Delivery</td><td class="r">${money(s.delivery)}</td></tr>` : ''}<tr><td colspan="2" style="font-size:${th ? 14 : 16}px"><b>TOTAL</b> <b style="float:right">${money(s.total)}</b></td></tr>
+  <table><tr><td>Total Quantity</td><td class="r">${T.qty} pcs</td></tr><tr><td>Total MRP</td><td class="r">${money(T.mrp)}</td></tr><tr><td>Subtotal</td><td class="r">${money(s.subtotal)}</td></tr>${num(s.billDisc) ? `<tr><td>Discount</td><td class="r">− ${money(s.billDisc)}</td></tr>` : ''}${num(s.exchAdj) ? `<tr><td>Exchange / Return adj.</td><td class="r">− ${money(s.exchAdj)}</td></tr>` : ''}${num(s.delivery) ? `<tr><td>Delivery</td><td class="r">${money(s.delivery)}</td></tr>` : ''}${T.saved > 0 ? `<tr><td><b>Total Discount / Saved</b></td><td class="r"><b>${money(T.saved)}</b></td></tr>` : ''}<tr><td colspan="2" style="font-size:${th ? 14 : 16}px"><b>FINAL PRICE</b> <b style="float:right">${money(s.total)}</b></td></tr>
   <tr><td>GST included</td><td class="r">${money(s.tax)}</td></tr></table><hr>
   <div>${method ? 'Payment: <b>' + esc(method) + '</b><br>' : ''}Paid: ${paid}${num(s.payments?.due) ? '<br><b>Due (বাকি): ' + money(s.payments.due) + '</b>' : ''}${num(s.tendered) ? `<br>Cash received: ${money(s.tendered)}<br><b>Change returned: ${money(s.change)}</b>` : ''}</div><hr>
   <div class="c">${esc(st.footer)}${st.footer && PS.footer ? '<br>' : ''}${esc(PS.footer)}</div></div>`;
 }
-A.printSale = (id, fmt) => { const s = S.sales.find(x => x.id === id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize(); printHTML(invoiceHTML(s, f), f); };
-A.invPreview = (id, fmt) => {
-  const s = S.sales.find(x => x.id === id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize();
-  modal('Invoice Preview — ' + esc(s.no), `<div class="flex flex-wrap gap-2 mb-3 items-center"><select id="ip_f" class="border rounded-lg px-2 py-2 text-sm" onchange="A.invPreview('${id}',this.value)">${paperOpts(f)}</select><button class="${BP}" onclick="A.printSale('${id}',val('ip_f'))">🖨 Print</button><button class="${BG}" onclick="A.closeModal()">Close</button></div>
-  <div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[68vh]"><div class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div>`, true);
+A.printSale = (id, fmt) => { const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize(); printHTML(invoiceHTML(s, f), f); };
+const IPV = {};
+A.invPreview = (id, fmt, fresh) => {
+  const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize();
+  const phEl = document.getElementById('ip_ph'), keepPh = phEl ? phEl.value : null; Object.assign(IPV, { id, fresh: fresh ? 1 : 0 });
+  const isDef = normPaper(paperSize()) === normPaper(f);
+  modal((fresh ? '✅ Bill Saved — ' : 'Invoice Preview — ') + esc(s.no), `${fresh ? `<div class="text-center mb-3"><div class="text-3xl font-bold text-indigo-700">${money(s.total)}</div>${num(s.change) > 0 ? `<div class="text-lg font-bold text-emerald-700">Return change to customer: ${money(s.change)}</div>` : ''}</div>` : ''}
+  <div class="flex flex-wrap gap-2 mb-3 items-center"><select id="ip_f" class="border rounded-lg px-2 py-2 text-sm" onchange="A.invPreview('${id}',this.value,${fresh ? 1 : 0})">${paperOpts(f)}</select><button class="${BP}" onclick="A.printSale('${id}',val('ip_f'))">🖨 Print</button>${isDef ? '<span class="chip bg-emerald-100 text-emerald-700">✔ Default size</span>' : `<button class="${BG}" onclick="A.setDefaultPaper(val('ip_f'))">⭐ Set as Default</button>`}<button class="${BG}" onclick="A.closeModal()">${fresh ? 'New Bill' : 'Close'}</button></div>
+  <div class="flex flex-wrap gap-2 mb-3 items-end"><div class="flex-1 min-w-[170px]"><label class="${LBL}">WhatsApp number</label><input id="ip_ph" type="tel" class="${IN}" placeholder="10-digit mobile number" value="${esc(keepPh ?? s.customerPhone ?? '')}"></div><button class="${BGR}" onclick="A.invWa('${id}')">💬 Send on WhatsApp</button></div>
+  <div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[58vh]"><div class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div>`, true);
 };
 const rbRows = q => {
   q = String(q || '').toLowerCase().trim();
@@ -1518,7 +1596,7 @@ PAGES.settings = () => {
     html: title('Store Settings & Client Handover') + linksCard() + licenseCard() + card(`<div class="grid md:grid-cols-2 gap-3">
     ${f('s_name', 'Store Name', s.storeName)}${f('s_tag', 'Tagline', s.tagline)}${f('s_addr', 'Address', s.address)}${f('s_ph', 'Phone', s.phone)}${f('s_em', 'Email', s.email)}${f('s_gst', 'GSTIN / License No.', s.gstin)}
     ${f('s_dc', 'Online Delivery Charge ₹', s.deliveryCharge, 'number')}${f('s_fd', 'Free Delivery above ₹ (0 = never)', s.freeDelivery, 'number')}${f('s_wa', 'WhatsApp number for orders (with country code)', s.whatsapp)}${f('s_ls', 'Low-stock alert threshold', s.lowStock, 'number')}
-    <div><label class="${LBL}">Default invoice format</label><select id="s_fmt" class="${IN}"><option value="thermal" ${s.invoiceFormat === 'thermal' ? 'selected' : ''}>Thermal 80mm</option><option value="a4" ${s.invoiceFormat === 'a4' ? 'selected' : ''}>A4</option></select></div>
+    <div><label class="${LBL}">Default invoice format</label><select id="s_fmt" class="${IN}">${paperOpts(s.invoiceFormat)}</select></div>
     <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="s_pk" type="checkbox" ${s.pickup ? 'checked' : ''}> Allow Store Pickup</label></div>
     <div class="md:col-span-2"><label class="${LBL}">Invoice Footer / Exchange Policy</label><textarea id="s_ft" rows="2" class="${IN}">${esc(s.footer)}</textarea></div></div>
     <div class="mt-4 flex justify-end"><button class="${BP}" onclick="A.setSave()">Save Settings</button></div>`, 'mb-4') +
