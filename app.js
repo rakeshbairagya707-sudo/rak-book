@@ -3,7 +3,7 @@
    Single-file logic (app.js). Hosting: GitHub Pages (static).
    ===================================================================== */
 import { initializeApp, getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword, setPersistence, browserSessionPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInWithCustomToken, signOut, createUserWithEmailAndPassword, setPersistence, browserSessionPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, writeBatch, query, where, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===================== 1. CONFIG  (EDIT THESE) ===================== */
@@ -18,14 +18,14 @@ const firebaseConfig = {
 const OWNER_EMAIL = "rakeshbairagya707@gmail.com";        // SOFTWARE OWNER / SUPER ADMIN email (Firebase Email/Password account; must match firestore.rules)
 const STAFF_DOMAIN = "staff.garmentpos.app";    // internal fake-email domain used for Login-ID based staff accounts
 const SUPER_ADMIN_EMAIL = OWNER_EMAIL.trim().toLowerCase();   // only this account sees the Admin / Subscription panel
-const REMIND_DAYS = 5;                          // show "subscription expiring" reminder this many days before expiryDate
-const PLANS = [                                 // subscription plans  (EDIT the prices to your real rates)
-  { name: 'Trial', days: 7, price: 0 },
-  { name: 'Monthly', days: 30, price: 499 },
-  { name: 'Quarterly', days: 90, price: 1299 },
-  { name: 'Half-Yearly', days: 180, price: 2499 },
-  { name: 'Yearly', days: 365, price: 4499 }
-];
+let REMIND_DAYS = 5;                          // show "subscription expiring" reminder this many days before expiryDate
+const FEATURES = [['pos', 'POS Billing'], ['barcode', 'Barcode Printing'], ['inventory', 'Inventory Management'], ['online', 'Online Store Link'], ['whatsapp', 'WhatsApp Receipt & Alerts'], ['staff', 'Multi-Staff Management'], ['reports', 'Advanced Reports']];
+const allFeat = on => Object.fromEntries(FEATURES.map(([k]) => [k, on]));
+const DEFAULT_PLANS = [                         // used until you save your own plans on the "Subscription Plans" page
+  { name: 'Trial', days: 7, price: 0 }, { name: 'Monthly', days: 30, price: 499 }, { name: 'Quarterly', days: 90, price: 1299 },
+  { name: 'Half-Yearly', days: 180, price: 2499 }, { name: 'Yearly', days: 365, price: 4499 }
+].map(p => ({ ...p, features: allFeat(true), maxProducts: 0, maxStaff: 0, active: true }));
+const PLANS = DEFAULT_PLANS.map(p => ({ ...p }));   // replaced live by the Firestore "plans" collection
 const PAYMENT = {                               // shown on the Renew screen (EDIT / fill these)
   upiId: '',                                    // e.g. 'yourname@upi'
   qrImage: '',                                  // URL of your UPI QR image (optional)
@@ -170,11 +170,13 @@ const VIEW_PERMS = [['canViewDashboard', 'Dashboard'], ['canViewInventory', 'Inv
 const SEE_PERMS = [['canViewCostPrice', 'See Cost / Purchase / Wholesale price'], ['canViewProfit', 'See Profit, Margin & P&L']];
 const DO_PERMS = [['canCreateEditStock', 'Create / Edit stock'], ['canDeleteRecords', 'Delete records'], ['canCreateBill', 'Create bills / returns'], ['canManageOrders', 'Manage online orders'], ['canCollectDue', 'Collect customer due'], ['canManageExpenses', 'Manage expenses'], ['canExportData', 'Export data (CSV)']];
 const ALL_KEYS = [...VIEW_PERMS, ...SEE_PERMS, ...DO_PERMS].map(x => x[0]);
-const ROLES = ['Manager', 'Staff', 'Delivery Boy'];
+const ROLES = ['Billing Only', 'Stock Only', 'Full Access', 'Manager', 'Staff', 'Delivery Boy'];
 function preset(role) {
   const o = {}; ALL_KEYS.forEach(k => o[k] = false);
   const on = (...k) => k.forEach(x => o[x] = true);
-  if (role === 'Manager') { ALL_KEYS.forEach(k => o[k] = true); o.canViewUsers = false; }
+  if (role === 'Manager' || role === 'Full Access') { ALL_KEYS.forEach(k => o[k] = true); o.canViewUsers = false; }
+  else if (role === 'Billing Only') on('canViewDashboard', 'canViewPOS', 'canViewDue', 'canCreateBill', 'canCollectDue');
+  else if (role === 'Stock Only') on('canViewDashboard', 'canViewInventory', 'canViewSuppliers', 'canCreateEditStock');
   else if (role === 'Staff') on('canViewDashboard', 'canViewInventory', 'canViewPOS', 'canViewOrders', 'canViewDue', 'canCreateBill', 'canCollectDue', 'canManageOrders');
   return o;
 }
@@ -190,7 +192,7 @@ const S = {
   inv: { q: '', cat: '' }, ordF: 'Pending', expTab: 'exp', cashDate: today(), dueQ: '', userF: 'all',
   rep: { tab: 'sales', from: addDays(today(), -30), to: today() },
   chart: null,
-  store: null, isSuper: false, lock: null, stores: [], renewReqs: [], adm: { q: '' }, renewReqId: ''
+  store: null, isSuper: false, lock: null, stores: [], renewReqs: [], adm: { q: '' }, renewReqId: '', waPub: {}, waCfg: {}, plansFromDb: false, payF: 'All', payQ: '', exF: '7'
 };
 const A = window.A = {};
 const params = new URLSearchParams(location.search);
@@ -211,6 +213,7 @@ async function handleUser(u) {
   try {
     const email = (u.email || '').toLowerCase();
     S.isSuper = email === SUPER_ADMIN_EMAIL; S.store = null; S.lock = null; SID = '';
+    if (S.isSuper && await need2fa()) { busy(false); return renderAdmin2fa(() => handleUser(auth.currentUser)); }
     if (email.endsWith('@' + STAFF_DOMAIN)) {
       // Staff / Delivery Boy: find their store through uid_map
       const m = await getDoc(doc(db, 'uid_map', u.uid));
@@ -231,45 +234,98 @@ async function handleUser(u) {
     }
     S.user.isDelivery = S.user.role === 'Delivery Boy';
     if (view === 'delivery' && !S.user.isDelivery) throw new Error('This link is only for Delivery Boy accounts');
+    if (view === 'staff' && (S.user.isOwner || S.user.isDelivery || !S.store)) throw new Error('This link is only for Staff accounts');
+    if (S.store && !S.user.isOwner && !S.user.isDelivery && !S.isSuper) {          // staff: shop subscription + plan must allow multi-staff
+      if (subState(S.store) !== 'active') throw new Error('Shop subscription is not active - contact the shop owner');
+      if (!featOn('staff')) throw new Error("Multi-Staff feature is not enabled in this shop's plan");
+    }
+    unsubs.push(onSnapshot(collection(db, 'plans'), plansSnap, e => console.warn('plans', e.message)));
     if (S.isSuper) { S.page = 'admin'; startSuper(); }
     if (S.store) watchStore(); else enterStore();
   } catch (e) { console.error(e); await signOut(auth); toast(friendly(e), 'err'); }
   finally { busy(false); }
 }
 
+const waOn = k => !!(S.waPub?.endpoint && S.waPub?.toggles?.[k]);                 // feature switched ON by the admin AND a relay endpoint exists
+const waPhone = p => String(p || '').replace(/\D/g, '').replace(/^(\d{10})$/, '91$1');
+const relayUrl = c => String((c && (c.relay || (c.provider === 'meta' ? '' : c.endpoint))) || '').trim();
+/* Public relay call. Shop / login browsers NEVER receive the API key — the relay (Apps Script / your gateway) keeps it server-side. */
+async function waRelay(p, url) {
+  const u = url || S.waPub?.endpoint; if (!u) throw new Error('OTP / WhatsApp service is not configured');
+  const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(p) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || 'Service error (' + r.status + ')');
+  return j;
+}
+function loginForm(m) {
+  if (m === 'p') return `<form onsubmit="event.preventDefault();A.otpLogin()" class="space-y-3">
+    <div><label class="${LBL}">Owner registered mobile number</label><input id="lgPh" type="tel" class="${IN}" autocomplete="tel" required></div>
+    <div id="lgOtpBox" class="hidden"><label class="${LBL}">6-digit OTP (sent on WhatsApp)</label><input id="lgOtp" inputmode="numeric" maxlength="6" class="${IN}" autocomplete="one-time-code"></div>
+    <button id="lgBtn" class="${BP} w-full py-3">Send OTP</button></form>`;
+  return `<form onsubmit="event.preventDefault();A.login()" class="space-y-3">
+    <div><label id="lgL" class="${LBL}">${m === 'o' ? 'Owner Email' : view === 'staff' ? 'Phone Number (Login ID)' : 'Login ID / Phone'}</label><input id="lgId" type="${m === 'o' ? 'email' : 'text'}" class="${IN}" autocomplete="username" required></div>
+    <div><label class="${LBL}">Password</label><input id="lgPw" type="password" class="${IN}" autocomplete="current-password" required></div>
+    <button class="${BP} w-full py-3">Login</button></form>`;
+}
 function renderLogin() {
-  const dv = view === 'delivery';
+  const dv = view === 'delivery', sv = view === 'staff', single = dv || sv, m0 = single ? 's' : 'o';
+  S.loginMode = m0;
+  const tabs = [['o', 'Owner'], ['s', 'Staff'], ...(waOn('otp') ? [['p', 'Mobile OTP']] : [])];
   $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-indigo-600 to-slate-800">
   <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
-    <div class="text-center mb-4"><div class="text-4xl">${dv ? '🛵' : '👗'}</div><h1 class="text-xl font-bold mt-1">${esc(S.settings.storeName)}</h1>
-    <p class="text-sm text-slate-500">${dv ? 'Delivery Boy Portal' : 'Owner / Staff Login'}</p></div>
-    ${dv ? '' : `<div class="flex bg-slate-100 rounded-lg p-1 mb-4 text-sm font-semibold"><button id="tabO" onclick="A.loginTab('o')" class="flex-1 py-2 rounded-md bg-white shadow">Owner</button><button id="tabS" onclick="A.loginTab('s')" class="flex-1 py-2 rounded-md text-slate-500">Staff</button></div>`}
-    <form onsubmit="event.preventDefault();A.login()" class="space-y-3">
-      <div><label id="lgL" class="${LBL}">${dv ? 'Login ID / Phone' : 'Owner Email'}</label><input id="lgId" class="${IN}" autocomplete="username" required></div>
-      <div><label class="${LBL}">Password</label><input id="lgPw" type="password" class="${IN}" autocomplete="current-password" required></div>
-      <button class="${BP} w-full py-3">Login</button>
-    </form>
+    <div class="text-center mb-4"><div class="text-4xl">${dv ? '🛵' : sv ? '🧑‍💼' : '👗'}</div><h1 class="text-xl font-bold mt-1">${esc(S.settings.storeName)}</h1>
+    <p class="text-sm text-slate-500">${dv ? 'Delivery Boy Portal' : sv ? 'Staff Login' : 'Owner / Staff Login'}</p></div>
+    ${single ? '' : `<div id="lgTabs" class="flex bg-slate-100 rounded-lg p-1 mb-4 text-sm font-semibold">${tabs.map(([k, l]) => `<button data-m="${k}" onclick="A.loginTab('${k}')" class="flex-1 py-2 rounded-md ${k === m0 ? 'bg-white shadow' : 'text-slate-500'}">${l}</button>`).join('')}</div>`}
+    <div id="lgForm">${loginForm(m0)}</div>
     ${OWNER_EMAIL === 'owner@example.com' || firebaseConfig.apiKey === 'YOUR_API_KEY' ? '<p class="text-xs text-amber-600 mt-3">⚠ Setup needed: edit firebaseConfig and OWNER_EMAIL at the top of app.js.</p>' : ''}
   </div></div>`;
-  S.loginMode = dv ? 's' : 'o';
 }
 A.loginTab = m => {
   S.loginMode = m;
-  $('#tabO').className = 'flex-1 py-2 rounded-md ' + (m === 'o' ? 'bg-white shadow' : 'text-slate-500');
-  $('#tabS').className = 'flex-1 py-2 rounded-md ' + (m === 's' ? 'bg-white shadow' : 'text-slate-500');
-  $('#lgL').textContent = m === 'o' ? 'Owner Email' : 'Login ID / Phone';
-  $('#lgId').type = m === 'o' ? 'email' : 'text';
+  document.querySelectorAll('#lgTabs button').forEach(b => b.className = 'flex-1 py-2 rounded-md ' + (b.dataset.m === m ? 'bg-white shadow' : 'text-slate-500'));
+  $('#lgForm').innerHTML = loginForm(m);
 };
 A.login = () => run(async () => {
   const id = val('lgId').trim(), pw = val('lgPw');
   if (S.loginMode === 'o') { await setPersistence(auth, browserLocalPersistence); await signInWithEmailAndPassword(auth, id, pw); }
   else {
     await setPersistence(auth, browserSessionPersistence);
-    const lid = id.toLowerCase();
+    const lid = id.toLowerCase().replace(/[^a-z0-9._-]/g, '');
     const ix = await getDoc(doc(db, 'login_index', lid));
     if (!ix.exists() || ix.data().active === false) throw new Error('Invalid ID or password');
     await signInWithEmailAndPassword(auth, `${lid}.${ix.data().ver}@${STAFF_DOMAIN}`, pw);
   }
+});
+/* Owner: mobile + WhatsApp OTP login. The relay verifies the OTP and returns a Firebase custom token (see the help box on the WhatsApp & OTP API page). */
+A.otpLogin = () => run(async () => {
+  const ph = waPhone(val('lgPh')), box = $('#lgOtpBox');
+  if (ph.length < 10) throw new Error('Enter your registered mobile number');
+  if (box.classList.contains('hidden')) {
+    await waRelay({ action: 'otp_send', phone: ph, purpose: 'owner_login' });
+    box.classList.remove('hidden'); $('#lgBtn').textContent = 'Verify & Login'; toast('OTP sent on WhatsApp', 'info'); return;
+  }
+  const r = await waRelay({ action: 'otp_verify', phone: ph, otp: val('lgOtp').trim(), purpose: 'owner_login' });
+  if (!r.customToken) throw new Error('OTP verified, but the server did not return a login token');
+  await setPersistence(auth, browserLocalPersistence); await signInWithCustomToken(auth, r.customToken);
+});
+/* Optional Admin 2-step verification (checked after the normal email + password login) */
+async function need2fa() {
+  try { const d = await getDoc(doc(db, 'admin_config', 'whatsapp')); S.waCfg = d.exists() ? d.data() : {}; } catch (e) { S.waCfg = {}; }
+  const c = S.waCfg, uid = auth.currentUser?.uid; let done = ''; try { done = sessionStorage.getItem('adm2fa') || ''; } catch (e) { }
+  return !!(c.adminTwoFA && c.adminPhone && relayUrl(c) && done !== uid);
+}
+function renderAdmin2fa(go) {
+  S.after2fa = go;
+  lockShell(`<div class="text-center mb-4"><div class="text-4xl">🔐</div><h1 class="text-xl font-bold mt-1">Admin Verification</h1><p class="text-sm text-slate-500 mt-1">An OTP will be sent on WhatsApp to the admin number ending <b>${esc(String(S.waCfg.adminPhone).slice(-4))}</b></p></div>
+  <form onsubmit="event.preventDefault();A.adm2fa()" class="space-y-3"><div id="a2Box" class="hidden"><label class="${LBL}">6-digit OTP</label><input id="a2Otp" inputmode="numeric" maxlength="6" class="${IN}"></div><button id="a2Btn" class="${BP} w-full py-3">Send OTP</button></form>
+  <button class="${BG} w-full mt-3" onclick="A.logout()">Logout</button>`);
+}
+A.adm2fa = () => run(async () => {
+  const c = S.waCfg, url = relayUrl(c), phone = waPhone(c.adminPhone), box = $('#a2Box');
+  if (box.classList.contains('hidden')) { await waRelay({ action: 'otp_send', phone, purpose: 'admin_2fa' }, url); box.classList.remove('hidden'); $('#a2Btn').textContent = 'Verify & Continue'; toast('OTP sent', 'info'); return; }
+  await waRelay({ action: 'otp_verify', phone, otp: val('a2Otp').trim(), purpose: 'admin_2fa' }, url);
+  try { sessionStorage.setItem('adm2fa', auth.currentUser.uid); } catch (e) { }
+  S.after2fa();
 });
 A.logout = () => signOut(auth);
 
@@ -310,19 +366,24 @@ function refresh() {
 /* ===================== 8. ADMIN SHELL ===================== */
 const NAV = [
   { id: 'dashboard', label: '📊 Dashboard', p: 'canViewDashboard' },
-  { id: 'pos', label: '🧾 POS Billing', p: 'canViewPOS' },
-  { id: 'inventory', label: '👕 Inventory', p: 'canViewInventory' },
-  { id: 'barcode', label: '🏷 Barcode Print', p: ['canViewInventory', 'canCreateEditStock', 'canViewSuppliers'] },
-  { id: 'orders', label: '🛒 Online Orders', p: 'canViewOrders', badge: true },
-  { id: 'delivery', label: '🛵 Delivery Boys', p: 'canViewDelivery' },
+  { id: 'pos', label: '🧾 POS Billing', p: 'canViewPOS', f: 'pos' },
+  { id: 'inventory', label: '👕 Inventory', p: 'canViewInventory', f: 'inventory' },
+  { id: 'barcode', label: '🏷 Barcode Print', p: ['canViewInventory', 'canCreateEditStock', 'canViewSuppliers'], f: 'barcode' },
+  { id: 'orders', label: '🛒 Online Orders', p: 'canViewOrders', badge: true, f: 'online' },
+  { id: 'delivery', label: '🛵 Delivery Boys', p: 'canViewDelivery', f: 'online' },
   { id: 'suppliers', label: '🏭 Suppliers (মহাজন)', p: 'canViewSuppliers' },
   { id: 'purchase', label: '📥 Purchase Entry (পারচেজ এন্ট্রি)', p: 'canViewSuppliers' },
   { id: 'due', label: '📒 Customer Due (বাকি খাতা)', p: 'canViewDue' },
   { id: 'expenses', label: '💸 Expenses & Cashbook', p: 'canViewExpenses' },
-  { id: 'reports', label: '📈 Reports', p: 'canViewReports' },
-  { id: 'users', label: '👥 Users & Permissions', p: 'canViewUsers' },
+  { id: 'reports', label: '📈 Reports', p: 'canViewReports', f: 'reports' },
+  { id: 'users', label: '👥 Staff Management', p: 'canViewUsers', f: 'staff' },
   { id: 'settings', label: '⚙️ Store Settings', owner: true },
-  { id: 'admin', label: '🛡 Admin / Subscriptions', super: true }
+  { id: 'admin', label: '🛡 Admin / Subscriptions', super: true, grp: 'main' },
+  { id: 'plans', label: '🏷 Subscription Plans', super: true, grp: 'main' },
+  { id: 'payments', label: '💳 Payments & Invoices', super: true, grp: 'main' },
+  { id: 'expiry', label: '⏳ Expiry & Renewals', super: true, grp: 'main' },
+  { id: 'whatsapp', label: '💬 WhatsApp & OTP API', super: true, grp: 'system' },
+  { id: 'adminset', label: '⚙ Admin Settings', super: true, grp: 'system' }
 ];
 const navAllowed = () => !S.store ? NAV.filter(n => n.super && S.isSuper) : NAV.filter(n => n.super ? S.isSuper : n.owner ? isOwner() : (Array.isArray(n.p) ? n.p.some(can) : can(n.p)));
 function renderShell() {
@@ -331,7 +392,7 @@ function renderShell() {
   $('#app').innerHTML = `<div class="flex min-h-screen">
     <aside id="side" class="hidden md:flex md:flex-col w-64 bg-slate-800 text-white p-3 fixed md:sticky top-0 h-screen z-40 overflow-y-auto">
       <div class="px-2 py-3"><div class="font-bold text-lg leading-tight">${esc(shellName())}</div><div class="text-xs text-slate-400">${esc(S.user.name)} • ${esc(S.user.role)}</div></div>
-      <nav class="space-y-1 flex-1">${nav.map(n => `<button class="nav-btn" data-p="${n.id}" onclick="A.go('${n.id}')">${n.label}${n.badge ? '<span id="bdg" class="ml-auto hidden bg-red-500 text-white text-xs rounded-full px-2 py-0.5"></span>' : ''}</button>`).join('')}</nav>
+      <nav class="space-y-1 flex-1">${navHTML(nav)}</nav>
       <button class="nav-btn mt-2 border border-slate-600" onclick="A.logout()">🚪 Logout</button>
     </aside>
     <div class="flex-1 min-w-0">
@@ -354,7 +415,9 @@ function renderPage() {
   if (!$('#content')) return;
   if (!navAllowed().find(n => n.id === S.page)) S.page = navAllowed()[0]?.id || 'none';
   if (!S.loaded.items && S.page !== 'settings' && S.page !== 'users') { /* still render with empty data */ }
-  if (S.lock && S.page !== 'admin') { $('#content').innerHTML = lockNotice(); return; }
+  if (S.lock && !ADM_PAGES.has(S.page)) { $('#content').innerHTML = lockNotice(); return; }
+  const fk = NAV.find(n => n.id === S.page)?.f;
+  if (fk && !featOn(fk)) { $('#content').innerHTML = featLockHTML(fk); updateBadges(); return; }
   const r = (PAGES[S.page] || (() => ({ html: '<p class="p-6 text-slate-500">No access to any module. Ask the owner for permissions.</p>' })))();
   $('#content').innerHTML = subBanner() + r.html;
   if (r.after) r.after();
@@ -550,6 +613,7 @@ A.itemSave = id => run(async () => {
   const P = VF.f, photos = P.photos.slice(0, MAX_PHOTOS), photo = photos[P.primary] || photos[0] || '';
   const d = { name, category: val('f_cat').trim(), brand: val('f_brand').trim(), color: val('f_color').trim(), sku, mrp: num(val('f_mrp')), price: num(val('f_price')), gst: num(val('f_gst')), showOnline: chk('f_online'), desc: val('f_desc').trim(), photo, photos, variants, sizeStock, updatedAt: Date.now() };
   if (d.price <= 0) throw new Error('Selling price required');
+  if (!id && overLimit('maxProducts', S.items.length)) throw new Error(limitMsg('products'));
   if (!d.mrp) d.mrp = d.price;
   if (can('canViewCostPrice')) { d.cost = num(val('f_cost')); d.wholesale = num(val('f_ws')); }
   let rid = id;
@@ -584,6 +648,7 @@ A.quickAdd = ctx => {
 A.qaSave = ctx => run(async () => {
   if (!can('canCreateEditStock')) throw new Error('No permission');
   const name = val('q_name').trim(), price = num(val('q_price')); if (!name) throw new Error('Product name required'); if (price <= 0) throw new Error('Selling price required');
+  if (overLimit('maxProducts', S.items.length)) throw new Error(limitMsg('products'));
   const used = usedCodes(''), sku = checkBarcode(val('q_sku').trim() || genBarcode(used), '', used);
   const { variants, stock } = collectVariants('q', null, used);
   const sizeStock = {}; SIZES.forEach(s => sizeStock[s] = 0); sizeStock[val('q_ssize') || 'FREE'] = Math.max(0, Math.floor(num(val('q_stock')))); Object.assign(sizeStock, stock);
@@ -751,6 +816,7 @@ A.bcRow = (i, k, v) => { const r = bcState().lines[i]; if (!r) return; r[k] = k 
 A.bcRm = i => { bcState().lines.splice(i, 1); $('#bcLines').innerHTML = bcLinesHTML(); bcRefresh(); };
 A.bcClear = () => { bcState().lines = []; $('#bcLines').innerHTML = bcLinesHTML(); bcRefresh(); };
 A.bcOpen = rows => {
+  if (!featOn('barcode')) return upgradeNotice('barcode');
   const B = bcState(); (rows || []).forEach(r => { const ex = B.lines.find(x => x.itemId === r.itemId && (x.vkey || '') === (r.vkey || '') && (x.size || '') === (r.size || '')); if (ex) ex.copies = r.copies || ex.copies; else B.lines.push({ itemId: r.itemId, vkey: r.vkey || '', size: r.size || '', copies: r.copies || 1 }); });
   if (S.page === 'barcode') renderPage(); else A.go('barcode');
 };
@@ -949,7 +1015,7 @@ A.posCheckout = () => run(async () => {
   A.posClear();
   modal('✅ Bill Saved — ' + sale.no, `<div class="text-center space-y-3"><div class="text-3xl font-bold text-indigo-700">${money(sale.total)}</div>${change > 0 ? `<div class="text-lg font-bold text-emerald-700">Return change to customer: ${money(change)}</div>` : ''}
     <div class="flex flex-wrap gap-2 justify-center items-center"><select id="bs_f" class="border rounded-lg px-2 py-2 text-sm">${paperOpts(paperSize())}</select><button class="${BP}" onclick="A.printSale('${sref.id}',val('bs_f'))">🖨 Print Invoice</button><button class="${BG}" onclick="A.invPreview('${sref.id}',val('bs_f'))">👁 Preview</button>
-    ${sale.customerPhone ? `<a class="${BGR}" target="_blank" href="${wa(sale.customerPhone, `Thank you for shopping at ${S.settings.storeName}! Bill ${sale.no}: ${money(sale.total)}.`)}">WhatsApp</a>` : ''}<button class="${BG}" onclick="A.closeModal()">New Bill</button></div></div>`);
+    ${sale.customerPhone ? `<a class="${BGR}" target="_blank" href="${wa(sale.customerPhone, `Thank you for shopping at ${S.settings.storeName}! Bill ${sale.no}: ${money(sale.total)}.`)}">WhatsApp</a>` : ''}${sale.customerPhone && waOn('receipt') && featOn('whatsapp') ? `<button class="${BGR}" onclick="A.autoReceipt('${sref.id}')">📲 Auto-send receipt</button>` : ''}<button class="${BG}" onclick="A.closeModal()">New Bill</button></div></div>`);
   setTimeout(() => { if ($('#modal')) { if (PS.autoPrint) A.printSale(sref.id, paperSize()); else A.invPreview(sref.id, paperSize()); } }, 400);
 });
 
@@ -1391,7 +1457,7 @@ A.repPrint = () => { const r = reportData(); printHTML(`<div class="inv inv-a4">
 /* ===================== 18. USERS & PERMISSIONS ===================== */
 PAGES.users = () => {
   const o = isOwner(), l = S.users.filter(u => S.userF === 'all' || u.role === S.userF);
-  const html = title('Users & Permissions', o ? `<button class="${BP}" onclick="A.userForm()">+ Add User</button>` : '') + (o ? '' : '<div class="text-sm text-amber-600 mb-2">View only — only the owner can change users.</div>') +
+  const html = title('Staff Management', o ? `<button class="${BP}" onclick="A.userForm()">+ Add User</button>` : '') + (o ? staffLinkCard() : '<div class="text-sm text-amber-600 mb-2">View only — only the owner can change users.</div>') +
     card(`<div class="flex gap-1 mb-3">${['all', ...ROLES].map(r => `<button class="sz ${S.userF === r ? 'sel' : ''}" onclick="A.userF('${r}')">${r === 'all' ? 'All' : r}</button>`).join('')}</div><div class="scroll-x"><table class="tbl"><thead><tr><th>Name</th><th>Login ID</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${l.map(u => `<tr><td><b>${esc(u.name)}</b><div class="text-xs text-slate-500">${esc(u.phone)}</div></td><td>${esc(u.loginId)}</td><td>${esc(u.role)}</td><td><span class="chip ${u.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}">${u.active ? 'Active' : 'Inactive'}</span></td>
     <td class="whitespace-nowrap">${o ? `<button class="${BG}" onclick="A.userForm('${u.id}')">Edit</button> <button class="${BG}" onclick="A.userToggle('${u.id}')">${u.active ? 'Deactivate' : 'Activate'}</button> <button class="${BG}" onclick="A.pwForm('${u.id}')">Reset PW</button> <button class="${BR}" onclick="A.userDel('${u.id}')">🗑</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="text-center py-6 text-slate-400">No users</td></tr>'}</tbody></table></div>`);
   return { html };
@@ -1402,9 +1468,9 @@ A.userForm = (id, role) => {
   if (!isOwner()) return toast('Owner only', 'err');
   const u = id ? S.users.find(x => x.id === id) : { name: '', loginId: '', phone: '', role: role || 'Staff', active: true, permissions: preset(role || 'Staff') };
   modal(id ? 'Edit User' : 'Add User', `<div class="grid grid-cols-2 gap-3"><div class="col-span-2"><label class="${LBL}">Full Name *</label><input id="u_n" class="${IN}" value="${esc(u.name)}"></div>
-  <div><label class="${LBL}">Login ID / Phone *</label><input id="u_l" class="${IN}" value="${esc(u.loginId)}" ${id ? 'disabled' : ''} placeholder="e.g. rahul or 98xxxxxx"></div><div><label class="${LBL}">Phone</label><input id="u_p" class="${IN}" value="${esc(u.phone)}"></div>
-  ${id ? '' : `<div><label class="${LBL}">Password * (min 6)</label><input id="u_pw" type="text" class="${IN}"></div>`}
-  <div><label class="${LBL}">Role</label><select id="u_r" class="${IN}" onchange="A.applyPreset(this.value)">${ROLES.map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+  <div><label class="${LBL}">Phone Number (Login ID) *</label><input id="u_l" class="${IN}" value="${esc(u.loginId)}" ${id ? 'disabled' : ''} placeholder="e.g. rahul or 98xxxxxx"></div><div><label class="${LBL}">Phone</label><input id="u_p" class="${IN}" value="${esc(u.phone)}"></div>
+  ${id ? '' : `<div><label class="${LBL}">Password * (min 6)</label><input id="u_pw" type="text" class="${IN}" value="${genPw()}"></div>`}
+  <div><label class="${LBL}">Role</label><select id="u_r" class="${IN}" onchange="A.applyPreset(this.value)">${(featOn('staff') ? ROLES : ['Delivery Boy']).map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
   <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="u_a" type="checkbox" ${u.active ? 'checked' : ''}> Active</label></div></div>
   <div id="permBox" class="mt-4 grid md:grid-cols-3 gap-4 text-sm"><div><div class="font-bold mb-1">👁 Can see</div>${permBox(VIEW_PERMS, u.permissions)}</div><div><div class="font-bold mb-1">🔒 Sensitive data</div>${permBox(SEE_PERMS, u.permissions)}</div><div><div class="font-bold mb-1">✍ Can do</div>${permBox(DO_PERMS, u.permissions)}</div></div>
   <p class="text-xs text-slate-500 mt-2">Delivery Boy role is always limited to their own assigned orders (no cost, profit, stock, supplier or expense access).</p>
@@ -1419,8 +1485,9 @@ async function createAuthAccount(loginId, ver, pw) {
 A.userSave = id => run(async () => {
   if (!isOwner()) throw new Error('Owner only');
   const name = val('u_n').trim(); if (!name) throw new Error('Name required');
+  if (val('u_r') !== 'Delivery Boy') { if (!featOn('staff')) throw new Error('Multi-Staff Management is not included in your plan'); if (!id && overLimit('maxStaff', S.users.filter(x => x.role !== 'Delivery Boy').length)) throw new Error(limitMsg('staff')); }
   const permissions = {}; ALL_KEYS.forEach(k => permissions[k] = chk('pm_' + k));
-  const d = { name, phone: val('u_p').trim(), role: val('u_r'), active: chk('u_a'), permissions };
+  const d = { name, phone: val('u_p').trim() || val('u_l').trim(), role: val('u_r'), active: chk('u_a'), permissions };
   if (id) {
     const u = S.users.find(x => x.id === id), b = writeBatch(db);
     b.update(sdoc('users', id), d); b.update(doc(db, 'login_index', u.loginId), { active: d.active }); await b.commit();
@@ -1514,6 +1581,8 @@ function startShop() {
   onSnapshot(doc(db, 'store_directory', SID), d => {
     if (!d.exists()) return shopOff('Store not found', 'This store link is not valid.');
     const x = d.data(); SH.st.storeName = x.storeName || SH.st.storeName; document.title = SH.st.storeName;
+    SH.wa = x.whatsapp !== false;
+    if (x.online === false) return shopOff('Online store not available', 'This shop has not enabled its online store.');
     if (x.status !== 'active' || num(x.expiryMs) < Date.now()) return shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.');
     if (SH.blocked || !SH.subs.length) { SH.blocked = null; startShopData(); renderShop(); }
   }, () => shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.'));
@@ -1547,7 +1616,7 @@ function renderShop() {
   const st = SH.st;
   if (SH.blocked) { $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="bg-white rounded-2xl shadow p-8 max-w-md text-center"><div class="text-5xl">🏬</div><h1 class="text-xl font-bold mt-3">${esc(SH.blocked.t)}</h1><p class="text-sm text-slate-500 mt-2">${esc(SH.blocked.m)}</p></div></div>`; return; }
   $('#app').innerHTML = `<div class="min-h-screen pb-16"><header class="bg-white shadow-sm sticky top-0 z-30"><div class="max-w-6xl mx-auto px-3 py-3 flex items-center gap-3"><div class="min-w-0"><div class="font-bold text-lg truncate">${esc(st.storeName)}</div><div class="text-xs text-slate-500 truncate">${esc(st.tagline || '')}</div></div>
-  <input class="${IN} flex-1 max-w-md ml-auto" placeholder="🔍 Search clothes" value="${esc(SH.q)}" oninput="A.shQ(this.value)"><button class="${BP} relative" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div>
+  <input class="${IN} flex-1 max-w-md ml-auto" placeholder="🔍 Search clothes" value="${esc(SH.q)}" oninput="A.shQ(this.value)">${waOn('otp') ? `<button class="${BG}" onclick="A.shTrack()">📦 Track</button>` : ''}<button class="${BP} relative" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div>
   <div id="shCats" class="max-w-6xl mx-auto px-3 pb-2 flex gap-2 overflow-x-auto">${shopCats()}</div></header>
   <main class="max-w-6xl mx-auto p-3"><div id="shGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">${shopGrid()}</div></main>
   <footer class="text-center text-xs text-slate-500 py-6">${esc(st.address || '')}<br>${st.phone ? 'Call: ' + esc(st.phone) : ''}</footer></div>`;
@@ -1574,7 +1643,7 @@ A.shCheckout = () => {
   modal('Checkout', `<div class="space-y-3"><div class="flex gap-2"><label class="flex-1 border rounded-lg p-2 text-sm"><input type="radio" name="ot" value="delivery" checked onchange="A.shTot()"> 🛵 Home Delivery</label>${st.pickup ? `<label class="flex-1 border rounded-lg p-2 text-sm"><input type="radio" name="ot" value="pickup" onchange="A.shTot()"> 🏪 Store Pickup</label>` : ''}</div>
   <div><label class="${LBL}">Your Name *</label><input id="co_n" class="${IN}" value="${esc(saved.n)}"></div><div><label class="${LBL}">Mobile Number *</label><input id="co_p" type="tel" class="${IN}" value="${esc(saved.p)}"></div>
   <div id="co_ab" class="space-y-3"><div><label class="${LBL}">Delivery Address *</label><textarea id="co_a" rows="2" class="${IN}">${esc(saved.a)}</textarea></div><div><label class="${LBL}">Pin Code * (6 digits)</label><input id="co_pin" inputmode="numeric" maxlength="6" class="${IN}" value="${esc(saved.pin)}" placeholder="e.g. 734001"></div></div><div><label class="${LBL}">Note (optional)</label><input id="co_nt" class="${IN}"></div>
-  <div id="co_tot" class="bg-slate-50 rounded-lg p-3 text-sm"></div><div class="text-xs text-slate-500">Payment: Cash / UPI on delivery or pickup.</div>
+  <div id="co_tot" class="bg-slate-50 rounded-lg p-3 text-sm"></div><div class="text-xs text-slate-500">Payment: Cash / UPI on delivery or pickup.</div><div id="co_otpBox" class="hidden"><label class="${LBL}">Enter the OTP sent on WhatsApp to verify your mobile</label><input id="co_otp" inputmode="numeric" maxlength="6" class="${IN}"></div>
   <button class="${BGR} w-full py-3" onclick="A.shPlace()">Place Order</button></div>`);
   A.shTot();
 };
@@ -1586,10 +1655,19 @@ A.shPlace = () => run(async () => {
   if (type === 'delivery' && addr.length < 8) throw new Error('Enter full delivery address');
   if (type === 'delivery' && !/^\d{6}$/.test(pin)) throw new Error('Enter a valid 6-digit Pin Code');
   const { lines } = cartCalc(); if (!lines.length) throw new Error('Cart is empty');
+  if (waOn('otp') && SH.wa !== false) {                              // buyer mobile verification (OTP through the public relay)
+    const p10 = phone.replace(/\D/g, '').slice(-10);
+    if (SH.verified !== p10) {
+      const box = $('#co_otpBox');
+      if (box.classList.contains('hidden')) { await waRelay({ action: 'otp_send', phone: waPhone(phone), purpose: 'buyer', storeId: SID }); box.classList.remove('hidden'); toast('OTP sent on WhatsApp — enter it and press Place Order again', 'info'); return; }
+      await waRelay({ action: 'otp_verify', phone: waPhone(phone), otp: val('co_otp').trim(), purpose: 'buyer', storeId: SID });
+      SH.verified = p10;
+    }
+  }
   lines.forEach(l => { if (shStock(l.it, l.size) < l.qty) throw new Error(`${l.it.name} (${vLabel(l.it, l.size)}) is no longer available in that quantity`); });
   const t = shTotals(type), no = 'ON' + dkey().replace(/-/g, '').slice(2) + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', date: today(), ts: Date.now(), storeId: SID };
-  await addDoc(scol('online_orders'), order);
+  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', date: today(), ts: Date.now(), storeId: SID, buyerPhone: phone.replace(/\D/g, '').slice(-10) };
+  await addDoc(scol('online_orders'), order); notifyOrder(order);
   try { localStorage.setItem('shopCust', JSON.stringify({ n: name, p: phone, a: addr, pin })); } catch (e) { }
   SH.cart = []; saveCart(); shopRefresh();
   const msg = `New order ${no}\n${order.lines.map(l => `${l.name} (${l.vlabel}) x${l.qty}`).join('\n')}\nTotal: ${money(t.total)}\n${type === 'pickup' ? 'Store pickup' : 'Deliver to: ' + addr + ' - PIN ' + pin}\nName: ${name}, Ph: ${phone}`;
@@ -1613,7 +1691,7 @@ function watchStore() {
 }
 function storeTick(fromSnap) {
   if (!S.store) return;
-  const key = subState(S.store) + '|' + !!S.store.activated;
+  const key = subState(S.store) + '|' + !!S.store.activated + '|' + JSON.stringify(S.store.features || null);
   if (key !== lastKey) { lastKey = key; enterStore(); } else if (fromSnap) refresh();
 }
 /* decides what this login may see: activation -> blocked -> expired(locked) -> full app */
@@ -1674,7 +1752,7 @@ const licenseCard = () => {
 
 /* ---- renew / payment flow (manual UPI/QR/bank now; payment-gateway ready) ---- */
 function renewHTML() {
-  const s = S.store, P = PAYMENT, pl = PLANS.filter(p => p.price > 0);
+  const s = S.store, P = PAYMENT, pl = PLANS.filter(p => p.price > 0 && p.active !== false);
   return `<div class="space-y-3 text-sm">
     <div class="bg-slate-50 rounded-lg p-3">License ID: <b>${esc(s.licenseId)}</b><br>Current plan: ${esc(s.planName)} • Expiry: <b>${esc(s.expiryDate)}</b></div>
     <div class="font-semibold">Choose a plan</div>
@@ -1708,7 +1786,8 @@ A.cpv = copyVal;
 /* ---- Super Admin: live lists ---- */
 const expSent = new Set();
 function startSuper() {
-  unsubs.push(onSnapshot(collection(db, 'stores'), snap => { S.stores = snap.docs.map(d => ({ id: d.id, ...d.data() })); autoExpire(); S.loaded.stores = true; refresh(); }, e => toast('Could not load customers: ' + e.message, 'err')));
+  unsubs.push(onSnapshot(doc(db, 'admin_config', 'whatsapp'), d => { S.waCfg = d.exists() ? d.data() : {}; autoRemind(); refresh(); }, e => console.warn('wa cfg', e.message)));
+  unsubs.push(onSnapshot(collection(db, 'stores'), snap => { S.stores = snap.docs.map(d => ({ id: d.id, ...d.data() })); autoExpire(); autoRemind(); S.loaded.stores = true; refresh(); }, e => toast('Could not load customers: ' + e.message, 'err')));
   unsubs.push(onSnapshot(collection(db, 'renewal_requests'), snap => { S.renewReqs = snap.docs.map(d => ({ id: d.id, ...d.data() })); refresh(); }, e => console.warn('renewals', e.message)));
 }
 function autoExpire() {   // keeps the stored status + public directory in sync once the date has passed
@@ -1750,6 +1829,7 @@ A.admPlan = (v, id, amId, psId) => {
   if ($('#' + id)) $('#' + id).value = p.days;
   if (amId && $('#' + amId)) $('#' + amId).value = p.price;
   if (psId && $('#' + psId)) { const e = $('#' + psId); if (p.price <= 0) e.value = 'Free / Trial'; else if (e.value === 'Free / Trial') e.value = 'Paid'; }
+  const fe = $('#ad_feat'); if (fe) fe.innerHTML = featPreview(p); const re = $('#rw_feat'); if (re) re.innerHTML = featPreview(p);
   A.admCalc(); A.admRenewCalc();
 };
 A.admCalc = () => { const e = $('#ad_ex'); if (!e) return; const sd = val('ad_sd') || today(), d = Math.floor(num(val('ad_d'))); e.textContent = d > 0 && /^\d{4}-\d{2}-\d{2}$/.test(sd) ? addDays(sd, d) : '—'; };
@@ -1760,7 +1840,7 @@ const SOON_DAYS = 7;
 const stateChipS = s => { const st = subState(s); return st === 'active' && daysLeft(s) <= SOON_DAYS ? `<span class="chip bg-orange-100 text-orange-700">expiring soon</span>` : stateChip(st); };
 
 /* ---- subscription income summary + receipts ---- */
-const payList = () => S.stores.flatMap(s => (s.payments || []).map(p => ({ ...p, store: s.storeName })));
+const payList = () => S.stores.flatMap(s => (s.payments || []).map((p, idx) => ({ ...p, idx, sid: s.id, s, store: s.storeName })));
 function revenueHTML() {
   const pl = payList(), paid = pl.filter(p => p.status === 'Paid'), pend = pl.filter(p => p.status === 'Pending'), ym = today().slice(0, 7);
   return `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">${stat('Subscription Revenue (Paid)', money(sum(paid, p => p.amount)), 'text-emerald-700', paid.length + ' payment(s)')}${stat('This Month', money(sum(paid.filter(p => String(p.date).startsWith(ym)), p => p.amount)), 'text-indigo-700')}${stat('Pending Payments', money(sum(pend, p => p.amount)), 'text-amber-600', pend.length + ' pending')}${stat('Free / Trial given', pl.filter(p => p.status === 'Free / Trial').length, 'text-slate-600')}</div>`;
@@ -1781,20 +1861,20 @@ async function createOwnerAccount(email, pw) {
 }
 A.admForm = () => {
   if (!S.isSuper) return toast('Super Admin only', 'err');
-  const p0 = PLANS[0];
+  const act = PLANS.filter(p => p.active !== false), p0 = act[0] || PLANS[0];
   modal('Add New Customer / Give Subscription', `<div class="grid grid-cols-2 gap-3">
     <div><label class="${LBL}">Customer Name (Owner) *</label><input id="ad_on" class="${IN}"></div>
     <div><label class="${LBL}">Store Name *</label><input id="ad_sn" class="${IN}"></div>
     <div><label class="${LBL}">Owner Email (login) *</label><input id="ad_em" type="email" class="${IN}"></div>
     <div><label class="${LBL}">Phone / WhatsApp Number *</label><input id="ad_ph" type="tel" class="${IN}"></div>
-    <div><label class="${LBL}">Subscription Plan</label><select id="ad_pl" class="${IN}" onchange="A.admPlan(this.value,'ad_d','ad_am','ad_ps')">${PLANS.map(p => `<option value="${esc(p.name)}">${esc(p.name)} — ${p.days} days</option>`).join('')}</select></div>
+    <div><label class="${LBL}">Subscription Plan</label><select id="ad_pl" class="${IN}" onchange="A.admPlan(this.value,'ad_d','ad_am','ad_ps')">${act.map(p => `<option value="${esc(p.name)}">${esc(p.name)} — ${p.days} days${p.price > 0 ? ' — ' + money(p.price) : ''}</option>`).join('')}</select></div>
     <div><label class="${LBL}">Validity (days) — auto, editable</label><input id="ad_d" type="number" min="1" class="${IN}" value="${p0.days}" oninput="A.admCalc()"></div>
     <div><label class="${LBL}">Start Date</label><input id="ad_sd" type="date" class="${IN}" value="${today()}" onchange="A.admCalc()"></div>
     <div><label class="${LBL}">Expiry Date (calculated)</label><div id="ad_ex" class="${IN} bg-slate-50 font-semibold">${addDays(today(), p0.days)}</div></div>
     <div><label class="${LBL}">Amount (₹)</label><input id="ad_am" type="number" min="0" class="${IN}" value="${p0.price}"></div>
     <div><label class="${LBL}">Payment Status</label><select id="ad_ps" class="${IN}">${payOpts(p0.price > 0 ? 'Paid' : 'Free / Trial')}</select></div>
     <div class="col-span-2"><label class="${LBL}">Login Password (auto-generated, editable)</label><input id="ad_pw" class="${IN}" value="${genPw()}"></div>
-    <div class="col-span-2"><label class="${LBL}">Payment Note (optional)</label><input id="ad_pn" class="${IN}" placeholder="Paid via UPI / Cash, Transaction ID..."></div></div>
+    <div class="col-span-2"><label class="${LBL}">Payment Note (optional)</label><input id="ad_pn" class="${IN}" placeholder="Paid via UPI / Cash, Transaction ID..."></div><div id="ad_feat" class="col-span-2">${featPreview(p0)}</div></div>
     <p class="text-xs text-slate-500 mt-2">On submit: a unique License ID + Store ID + Online Store Link are created and the subscription is set Active. A login account is created for the email (if it does not already exist). Credentials and a payment receipt can then be shared on WhatsApp.</p>
     <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.admSave()">Create &amp; Activate</button></div>`, true);
 };
@@ -1815,16 +1895,17 @@ A.admSave = () => run(async () => {
   let note = '', ownerUid = '';
   if (isMe) { ownerUid = auth.currentUser.uid; note = 'self'; }
   else { try { ownerUid = await createOwnerAccount(email, pw); note = 'created'; } catch (e) { if (String(e.code || '').includes('email-already-in-use')) note = 'existing'; else throw e; } }
-  const expiry = addDays(start, days), wph = phone.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1');
+  const pl = PLANS.find(x => x.name === planName) || {}, expiry = addDays(start, days), wph = phone.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1');
   const pay = { ts: Date.now(), date: today(), type: 'new', plan: planName, days, amount, status: ps, note: val('ad_pn').trim() };
-  const store = { licenseId, storeId, storeSlug: storeId, storeName, ownerName, ownerEmail: email, phoneNumber: phone, planName, validityDays: days, startDate: start, expiryDate: expiry, expiryMs: expMs(expiry), status: 'active', paymentStatus: ps, paymentNote: pay.note, amount, payments: [pay], activated: isMe, ownerUid, createdAt: Date.now() };
+  const store = { licenseId, storeId, storeSlug: storeId, storeName, ownerName, ownerEmail: email, phoneNumber: phone, planName, validityDays: days, features: pl.features || allFeat(true), maxProducts: num(pl.maxProducts), maxStaff: num(pl.maxStaff), startDate: start, expiryDate: expiry, expiryMs: expMs(expiry), status: 'active', paymentStatus: ps, paymentNote: pay.note, amount, payments: [pay], activated: isMe, ownerUid, createdAt: Date.now() };
   const b = writeBatch(db);
   b.set(doc(db, 'stores', storeId), store);
-  b.set(doc(db, 'store_directory', storeId), { storeId, storeName, status: 'active', expiryMs: store.expiryMs });
+  b.set(doc(db, 'store_directory', storeId), { storeId, storeName, status: 'active', expiryMs: store.expiryMs, ...dirFlags(store.features) });
   b.set(doc(db, 'stores', storeId, 'meta', 'settings'), { ...DEF_SETTINGS, storeName, phone, email, whatsapp: wph });
   b.set(doc(db, 'stores', storeId, 'store_public', 'settings'), { storeName, tagline: '', address: '', phone, deliveryCharge: DEF_SETTINGS.deliveryCharge, freeDelivery: DEF_SETTINGS.freeDelivery, pickup: true, whatsapp: wph });
   await b.commit();
   S.stores.push({ id: storeId, ...store });
+  autoWelcome({ id: storeId, ...store }, note === 'created' ? pw : '', note);
   modal('✅ Customer Created', summaryHTML({ id: storeId, ...store }, note === 'created' ? pw : '', note));
 });
 const shareText = (s, pw, note) => ['*Garment Store ERP — Account Ready* ✅', 'Store: ' + s.storeName, 'License ID: ' + s.licenseId, 'Login Email: ' + s.ownerEmail, pw ? 'Password: ' + pw : (note === 'existing' ? 'Password: (use your existing password)' : null), 'Login Link: ' + base(), 'Online Store Link: ' + storeLink(s.id), 'Plan: ' + s.planName, 'Start Date: ' + s.startDate, 'Valid Till: ' + s.expiryDate, num(s.amount) ? 'Amount: ' + money(s.amount) + ' (' + (s.paymentStatus || '-') + ')' : null].filter(Boolean).join('\n');
@@ -1842,7 +1923,7 @@ A.admInfo = id => { const s = S.stores.find(x => x.id === id); if (s) modal('Sha
 A.admRenew = (id, reqId) => {
   const s = S.stores.find(x => x.id === id); if (!s) return;
   const rq = reqId ? S.renewReqs.find(x => x.id === reqId) : null; S.renewReqId = reqId || ''; S.renewStore = id;
-  const p = PLANS.find(x => x.name === (rq?.planName || s.planName)) || PLANS[1], st = subState(s), from = num(s.expiryMs) > Date.now() ? s.expiryDate : today(), amt = rq ? num(rq.amount) : p.price;
+  const p = PLANS.find(x => x.name === (rq?.planName || s.planName)) || PLANS[1] || PLANS[0], st = subState(s), from = num(s.expiryMs) > Date.now() ? s.expiryDate : today(), amt = rq ? num(rq.amount) : p.price;
   modal('Renew — ' + esc(s.storeName), `<div class="text-sm mb-3">Current expiry: <b>${esc(s.expiryDate)}</b> ${stateChipS(s)}<br><span class="text-xs text-slate-500">New days are added after ${esc(from)}${num(s.expiryMs) > Date.now() ? ' (remaining days are kept)' : ' (already expired — counted from today)'}.</span></div>
   ${rq ? `<div class="bg-indigo-50 rounded-lg p-2 text-sm mb-3">Customer submitted: <b>${esc(rq.planName)}</b> • ${money(rq.amount)} • Ref: <b>${esc(rq.refNo)}</b></div>` : ''}
   <div class="grid grid-cols-2 gap-3"><div><label class="${LBL}">Plan</label><select id="rw_pl" class="${IN}" onchange="A.admPlan(this.value,'rw_d','rw_am','rw_ps')">${PLANS.map(x => `<option value="${esc(x.name)}" ${x.name === p.name ? 'selected' : ''}>${esc(x.name)} — ${x.days} days</option>`).join('')}</select></div>
@@ -1851,17 +1932,17 @@ A.admRenew = (id, reqId) => {
   <div><label class="${LBL}">New Expiry Date</label><div id="rw_ex" class="${IN} bg-slate-50 font-semibold">${addDays(from, p.days)}</div></div>
   <div><label class="${LBL}">Payment Status</label><select id="rw_ps" class="${IN}">${payOpts('Paid')}</select></div>
   <div><label class="${LBL}">Payment Note</label><input id="rw_pn" class="${IN}" value="${esc(rq ? 'Ref: ' + rq.refNo : '')}"></div></div>
-  <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.admRenewSave('${id}')">Renew</button></div>`);
+  <div id="rw_feat" class="mt-3">${featPreview(p)}</div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.admRenewSave('${id}')">Renew</button></div>`);
 };
 A.admRenewSave = id => run(async () => {
   if (!S.isSuper) throw new Error('Super Admin only');
   const s = S.stores.find(x => x.id === id), days = Math.floor(num(val('rw_d'))); if (days < 1) throw new Error('Days must be at least 1');
   const wasLive = num(s.expiryMs) > Date.now(), exp = addDays(wasLive ? s.expiryDate : today(), days), status = s.status === 'blocked' ? 'blocked' : 'active', amount = Math.max(0, num(val('rw_am')));
   const pay = { ts: Date.now(), date: today(), type: 'renew', plan: val('rw_pl'), days, amount, status: val('rw_ps'), note: val('rw_pn').trim() };
-  const upd = { planName: val('rw_pl'), expiryDate: exp, expiryMs: expMs(exp), status, paymentStatus: pay.status, paymentNote: pay.note, amount, validityDays: days, payments: [...(s.payments || []), pay], lastRenewedAt: Date.now() };
+  const pl = PLANS.find(x => x.name === val('rw_pl')) || {}, upd = { planName: val('rw_pl'), ...(pl.features ? { features: pl.features, maxProducts: num(pl.maxProducts), maxStaff: num(pl.maxStaff) } : {}), expiryDate: exp, expiryMs: expMs(exp), status, paymentStatus: pay.status, paymentNote: pay.note, amount, validityDays: days, payments: [...(s.payments || []), pay], lastRenewedAt: Date.now() };
   if (!wasLive) upd.startDate = today();
   const b = writeBatch(db);
-  b.update(doc(db, 'stores', id), upd); b.set(doc(db, 'store_directory', id), { storeId: id, storeName: s.storeName, status, expiryMs: upd.expiryMs }, { merge: true });
+  b.update(doc(db, 'stores', id), upd); b.set(doc(db, 'store_directory', id), { storeId: id, storeName: s.storeName, status, expiryMs: upd.expiryMs, ...dirFlags(upd.features || s.features) }, { merge: true });
   if (S.renewReqId) b.update(doc(db, 'renewal_requests', S.renewReqId), { status: 'approved', approvedAt: Date.now() });
   await b.commit(); expSent.delete(id); S.renewReqId = '';
   closeModal(); toast('Renewed till ' + exp);
@@ -1888,8 +1969,10 @@ A.admEditSave = id => run(async () => {
   if (!ownerName || !storeName || !phone || !ex) throw new Error('Name, store name, phone and expiry date are required');
   const upd = { ownerName, storeName, phoneNumber: phone, planName: val('ed_pl'), expiryDate: ex, expiryMs: expMs(ex), status, paymentStatus: val('ed_ps'), paymentNote: val('ed_pn').trim() };
   if (chk('ed_rs')) { upd.activated = false; upd.ownerUid = ''; }
+  const s0 = S.stores.find(x => x.id === id), pl0 = PLANS.find(x => x.name === upd.planName);
+  if (pl0 && s0 && s0.planName !== upd.planName) Object.assign(upd, { features: pl0.features || allFeat(true), maxProducts: num(pl0.maxProducts), maxStaff: num(pl0.maxStaff) });
   const b = writeBatch(db);
-  b.update(doc(db, 'stores', id), upd); b.set(doc(db, 'store_directory', id), { storeId: id, storeName, status, expiryMs: upd.expiryMs }, { merge: true });
+  b.update(doc(db, 'stores', id), upd); b.set(doc(db, 'store_directory', id), { storeId: id, storeName, status, expiryMs: upd.expiryMs, ...dirFlags(upd.features || S.stores.find(x => x.id === id)?.features) }, { merge: true });
   await b.commit(); expSent.delete(id); closeModal(); toast('Customer updated');
 });
 A.admBlock = id => {
@@ -1902,5 +1985,232 @@ A.admBlock = id => {
   });
 };
 
+/* =====================================================================
+   22b. PLANS • FEATURE LOCKS • WHATSAPP/OTP • PAYMENTS • EXPIRY • ADMIN SETTINGS • STAFF LINK
+   ===================================================================== */
+const ADM_PAGES = new Set(['admin', 'plans', 'payments', 'expiry', 'whatsapp', 'adminset']);
+const featOn = k => S.isSuper || !S.store || !S.store.features || S.store.features[k] === true;     // stores created before plans existed (no features object) keep everything unlocked
+const featName = k => (FEATURES.find(f => f[0] === k) || [k, k])[1];
+const dirFlags = f => ({ online: f?.online !== false, whatsapp: f?.whatsapp !== false });
+const overLimit = (k, n) => { const m = num(S.store?.[k]); return !S.isSuper && m > 0 && n >= m; };
+const limitMsg = what => `Your plan allows only ${what === 'products' ? num(S.store?.maxProducts) + ' products' : num(S.store?.maxStaff) + ' staff accounts'}. Upgrade your plan to add more.`;
+const upgradeNotice = k => toast('🔒 ' + featName(k) + ' is not included in your ' + (S.store?.planName || '') + ' plan. Please upgrade.', 'err');
+const featLockHTML = k => card(`<div class="text-center py-10"><div class="text-5xl">🔒</div><div class="text-lg font-bold mt-2">${esc(featName(k))} is locked</div><p class="text-sm text-slate-500 mt-1">This feature is not included in your <b>${esc(S.store?.planName || '')}</b> plan.${isOwner() ? '' : ' Please ask the shop owner to upgrade.'}</p>${isOwner() ? `<button class="${BP} mt-4" onclick="A.renewForm()">Upgrade / Renew Plan</button>` : ''}</div>`);
+const navBtn = n => `<button class="nav-btn" data-p="${n.id}" onclick="A.go('${n.id}')">${n.label}${n.f && S.store && !featOn(n.f) ? '<span class="ml-auto">🔒</span>' : ''}${n.badge ? '<span id="bdg" class="ml-auto hidden bg-red-500 text-white text-xs rounded-full px-2 py-0.5"></span>' : ''}</button>`;
+function navHTML(nav) {
+  const shop = nav.filter(n => !n.super), main = nav.filter(n => n.super && n.grp !== 'system'), sys = nav.filter(n => n.super && n.grp === 'system');
+  const hd = t => `<div class="px-3 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">${t}</div>`;
+  return shop.map(navBtn).join('') + (S.isSuper ? (main.length ? hd('Main Menu') + main.map(navBtn).join('') : '') + (sys.length ? hd('System') + sys.map(navBtn).join('') : '') : '');
+}
+function plansSnap(snap) {
+  const l = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => num(a.order) - num(b.order) || num(a.price) - num(b.price));
+  PLANS.splice(0, PLANS.length, ...(l.length ? l : DEFAULT_PLANS.map(p => ({ ...p }))));
+  S.plansFromDb = l.length > 0; refresh();
+}
+const staffLinkCard = () => card(`<div class="font-semibold mb-2">🔗 Staff Login Link</div><div class="text-xs text-slate-500">Give this link to your staff. They sign in with their Phone Number + Password and get only the permissions you set.</div><div class="break-all text-indigo-700 text-sm mt-2">${esc(base())}?view=staff</div><div class="flex gap-2 mt-2"><button class="${BG}" onclick="A.copy('staff')">Copy Link</button><a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Staff login for ' + S.settings.storeName + ': ' + base() + '?view=staff')}">WhatsApp Share</a></div>${S.store?.maxStaff ? `<div class="text-xs text-slate-500 mt-2">Plan limit: ${S.users.filter(u => u.role !== 'Delivery Boy').length} / ${num(S.store.maxStaff)} staff accounts</div>` : ''}`, 'mb-4');
+
+/* ---- WhatsApp sending (admin side) ---- */
+async function waSend(to, text) {
+  const c = S.waCfg || {}; if (!c.endpoint) throw new Error('WhatsApp API is not configured');
+  const phone = waPhone(to);
+  if (c.provider === 'meta') {
+    const r = await fetch(c.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + c.apiKey }, body: JSON.stringify({ messaging_product: 'whatsapp', to: phone, type: 'text', text: { body: text } }) });
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error?.message || 'Meta API error ' + r.status); return j;
+  }
+  return waRelay({ action: 'send', to: phone, text, sender: c.sender, token: c.apiKey, provider: c.provider }, c.endpoint);
+}
+const remindText = s => `Hello ${s.ownerName}, your ${s.planName} subscription for ${s.storeName} ${subState(s) === 'expired' ? 'expired on ' + s.expiryDate : 'expires on ' + s.expiryDate + ' (' + daysLeft(s) + ' day(s) left)'}. Please renew to avoid interruption. License ID: ${s.licenseId}`;
+const remSent = new Set();
+function autoRemind() {
+  const c = S.waCfg; if (!c?.toggles?.expiry || !c.endpoint) return;
+  S.stores.forEach(s => {
+    if (subState(s) !== 'active' || daysLeft(s) > REMIND_DAYS || s.lastReminder === today() || remSent.has(s.id)) return;
+    remSent.add(s.id);
+    waSend(s.phoneNumber, remindText(s)).then(() => updateDoc(doc(db, 'stores', s.id), { lastReminder: today() })).catch(e => { remSent.delete(s.id); console.warn('reminder', e.message); });
+  });
+}
+function autoWelcome(s, pw, note) {
+  if (!S.waCfg?.toggles?.welcome || !S.waCfg.endpoint) return;
+  waSend(s.phoneNumber, shareText(s, pw, note)).then(() => toast('Welcome message sent on WhatsApp', 'info')).catch(e => toast('WhatsApp: ' + e.message, 'err'));
+}
+/* ---- shop side: online-order notification + POS receipt through the public relay (no secret key in the browser) ---- */
+function notifyOrder(o) {
+  if (!waOn('order') || SH.wa === false) return;
+  const items = o.lines.map(l => `• ${l.name} (${l.vlabel}) × ${l.qty}`).join('\n'), st = SH.st, where = o.type === 'pickup' ? 'Store pickup' : 'Delivery to: ' + o.customer.address + ' - PIN ' + o.customer.pin;
+  const buyer = [`Hello ${o.customer.name},`, `Your order *${o.no}* at ${st.storeName} is received ✅`, items, 'Total: ' + money(o.total), where, 'We will confirm shortly. Thank you!'].join('\n');
+  const owner = [`🛒 New online order *${o.no}*`, items, 'Total: ' + money(o.total), `Customer: ${o.customer.name} (${o.customer.phone})`, where].join('\n');
+  waRelay({ action: 'send', to: waPhone(o.customer.phone), text: buyer, storeId: SID, kind: 'order_buyer' }).catch(() => { });
+  if (st.whatsapp) waRelay({ action: 'send', to: waPhone(st.whatsapp), text: owner, storeId: SID, kind: 'order_owner' }).catch(() => { });
+}
+A.autoReceipt = id => run(async () => {
+  const s = S.sales.find(x => x.id === id); if (!s) throw new Error('Bill not found yet, try again');
+  const txt = [`🧾 *${S.settings.storeName}*`, 'Bill: ' + s.no, 'Date: ' + fdt(s.ts), ...s.lines.map(l => `• ${l.name} (${lineLbl(l, itemOf(l))}) × ${l.qty} = ${money(num(l.price) * l.qty - num(l.disc))}`), 'Total: ' + money(s.total), num(s.payments?.due) ? 'Due: ' + money(s.payments.due) : null, '', 'Thank you! Visit again 🙏'].filter(x => x !== null).join('\n');
+  await waRelay({ action: 'send', to: waPhone(s.customerPhone), text: txt, storeId: SID, kind: 'receipt' }); toast('Receipt sent on WhatsApp');
+});
+/* ---- online-store buyer: track orders with mobile + OTP ---- */
+A.shTrack = () => modal('📦 Track my order', `<div class="space-y-3"><div><label class="${LBL}">Mobile number used for the order</label><input id="tr_p" type="tel" class="${IN}"></div><div id="tr_ob" class="hidden"><label class="${LBL}">OTP (sent on WhatsApp)</label><input id="tr_o" inputmode="numeric" maxlength="6" class="${IN}"></div><button id="tr_b" class="${BP} w-full" onclick="A.shTrackGo()">Send OTP</button><div id="tr_res" class="space-y-2"></div></div>`);
+A.shTrackGo = () => run(async () => {
+  const ph = val('tr_p').trim(), p10 = ph.replace(/\D/g, '').slice(-10); if (p10.length < 10) throw new Error('Enter a valid mobile number');
+  if ($('#tr_ob').classList.contains('hidden')) { await waRelay({ action: 'otp_send', phone: waPhone(ph), purpose: 'buyer', storeId: SID }); $('#tr_ob').classList.remove('hidden'); $('#tr_b').textContent = 'Verify & Show Orders'; return toast('OTP sent on WhatsApp', 'info'); }
+  const r = await waRelay({ action: 'otp_verify', phone: waPhone(ph), otp: val('tr_o').trim(), purpose: 'buyer', storeId: SID, wantToken: true });
+  SH.verified = p10;
+  if (!r.customToken) throw new Error('Mobile verified, but the server did not return an access token for order tracking');
+  await signInWithCustomToken(auth, r.customToken);
+  const s = await getDocs(query(scol('online_orders'), where('buyerPhone', '==', p10))), l = s.docs.map(d => d.data()).sort((a, b) => num(b.ts) - num(a.ts));
+  $('#tr_res').innerHTML = l.map(o => `<div class="border rounded-lg p-2 text-sm"><div class="flex justify-between"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)}</div></div>`).join('') || '<div class="text-slate-400 text-center">No orders found for this number</div>';
+});
+
+/* ===================== SUBSCRIPTION PLANS PAGE ===================== */
+const featPreview = p => {
+  const f = p?.features || {}, mp = num(p?.maxProducts), ms = num(p?.maxStaff);
+  return `<div class="border rounded-lg p-3 bg-slate-50 text-sm"><div class="font-semibold mb-1">Plan features${p ? ' — ' + esc(p.name) : ''}</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1">${FEATURES.map(([k, l]) => `<div class="${f[k] ? 'text-emerald-700' : 'text-slate-400 line-through'}">${f[k] ? '✔' : '✖'} ${l}</div>`).join('')}</div><div class="text-xs text-slate-500 mt-2">Max products: <b>${mp || 'Unlimited'}</b> • Max staff: <b>${ms || 'Unlimited'}</b></div></div>`;
+};
+PAGES.plans = () => {
+  const html = title('🏷 Subscription Plans', `<button class="${BP}" onclick="A.planForm()" ${S.plansFromDb ? '' : 'disabled style="opacity:.5"'}>+ Create Plan</button>`) +
+    (S.plansFromDb ? '' : card(`<div class="flex flex-wrap items-center justify-between gap-2"><div class="text-sm"><b>Showing built-in default plans.</b><br><span class="text-slate-500">Save them to the database once, then you can edit prices &amp; feature ticks, or create new plans.</span></div><button class="${BP}" onclick="A.plSeed()">Save default plans to database</button></div>`, 'mb-4 border-amber-300 bg-amber-50')) +
+    `<div class="grid md:grid-cols-2 xl:grid-cols-3 gap-4">${PLANS.map(p => card(`<div class="flex justify-between items-start"><div><div class="text-lg font-bold">${esc(p.name)}</div><div class="text-2xl font-extrabold text-indigo-700 mt-1">${p.price > 0 ? money(p.price) : 'Free'}</div><div class="text-xs text-slate-500">${num(p.days)} days validity</div></div><span class="chip ${p.active !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}">${p.active !== false ? 'Active' : 'Hidden'}</span></div><div class="mt-3">${featPreview(p)}</div><div class="text-xs text-slate-500 mt-2">${S.stores.filter(s => s.planName === p.name).length} customer(s) on this plan</div>
+      <div class="flex flex-wrap gap-2 mt-3">${p.id ? `<button class="${BP}" onclick="A.planForm('${p.id}')">Edit</button><button class="${BG}" onclick="A.plToggle('${p.id}')">${p.active !== false ? 'Hide' : 'Show'}</button><button class="${BR}" onclick="A.plDel('${p.id}')">Delete</button>` : ''}</div>`)).join('')}</div>`;
+  return { html };
+};
+A.plSeed = () => run(async () => { if (!S.isSuper) throw new Error('Super Admin only'); const b = writeBatch(db); DEFAULT_PLANS.forEach((p, i) => b.set(doc(db, 'plans', slugify(p.name)), { ...p, order: i + 1, createdAt: Date.now() })); await b.commit(); toast('Default plans saved — you can edit them now'); });
+A.plToggle = id => run(async () => { const p = PLANS.find(x => x.id === id); await updateDoc(doc(db, 'plans', id), { active: p.active === false }); });
+A.plDel = id => { const p = PLANS.find(x => x.id === id), n = S.stores.filter(s => s.planName === p?.name).length; if (!confirm('Delete plan "' + p.name + '"?' + (n ? '\n' + n + ' existing customer(s) keep their current features until renewed.' : ''))) return; run(async () => { await deleteDoc(doc(db, 'plans', id)); toast('Plan deleted'); }); };
+A.plAll = on => FEATURES.forEach(([k]) => { const e = $('#pl_f_' + k); if (e) e.checked = on; });
+A.planForm = id => {
+  if (!S.isSuper) return toast('Super Admin only', 'err');
+  const p = id ? PLANS.find(x => x.id === id) : { name: '', days: 30, price: 0, features: allFeat(true), maxProducts: 0, maxStaff: 0, active: true, order: PLANS.length + 1 };
+  modal(id ? 'Edit Plan — ' + esc(p.name) : 'Create Plan', `<div class="grid grid-cols-2 gap-3">
+    <div class="col-span-2"><label class="${LBL}">Plan Name * (e.g. Trial, Silver, Gold, Pro)</label><input id="pl_n" class="${IN}" value="${esc(p.name)}"></div>
+    <div><label class="${LBL}">Price (₹)</label><input id="pl_p" type="number" min="0" class="${IN}" value="${num(p.price)}"></div>
+    <div><label class="${LBL}">Validity (Days) *</label><input id="pl_d" type="number" min="1" class="${IN}" value="${num(p.days)}"></div>
+    <div><label class="${LBL}">Max products (0 = unlimited)</label><input id="pl_mp" type="number" min="0" class="${IN}" value="${num(p.maxProducts)}"></div>
+    <div><label class="${LBL}">Max staff accounts (0 = unlimited)</label><input id="pl_ms" type="number" min="0" class="${IN}" value="${num(p.maxStaff)}"></div>
+    <div><label class="${LBL}">Display order</label><input id="pl_o" type="number" class="${IN}" value="${num(p.order)}"></div>
+    <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="pl_a" type="checkbox" ${p.active !== false ? 'checked' : ''}> Active (available when giving subscriptions)</label></div>
+    <div class="col-span-2"><div class="flex justify-between items-center mb-1"><span class="${LBL} !mb-0">Features included (tick)</span><span class="text-xs"><button type="button" class="text-indigo-600" onclick="A.plAll(true)">Select all</button> · <button type="button" class="text-slate-500" onclick="A.plAll(false)">Clear</button></span></div>
+      <div class="grid sm:grid-cols-2 gap-2">${FEATURES.map(([k, l]) => `<label class="flex items-center gap-2 border rounded-lg px-3 py-2 text-sm cursor-pointer"><input id="pl_f_${k}" type="checkbox" ${p.features?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
+    ${id ? `<label class="col-span-2 flex items-center gap-2 text-sm bg-amber-50 border border-amber-200 rounded-lg p-2"><input id="pl_apply" type="checkbox" checked> Also apply these features &amp; limits (and the new name) to customers currently on this plan (${S.stores.filter(s => s.planName === p.name).length})</label>` : ''}
+  </div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.plSave('${id || ''}')">Save Plan</button></div>`, true);
+};
+A.plSave = id => run(async () => {
+  if (!S.isSuper) throw new Error('Super Admin only');
+  const name = val('pl_n').trim(), days = Math.floor(num(val('pl_d')));
+  if (!name) throw new Error('Plan name required'); if (days < 1) throw new Error('Validity must be at least 1 day');
+  if (PLANS.some(x => x.name.toLowerCase() === name.toLowerCase() && x.id !== id)) throw new Error('A plan with this name already exists');
+  const old = id ? PLANS.find(x => x.id === id) : null;
+  const d = { name, price: Math.max(0, num(val('pl_p'))), days, order: num(val('pl_o')), maxProducts: Math.max(0, Math.floor(num(val('pl_mp')))), maxStaff: Math.max(0, Math.floor(num(val('pl_ms')))), active: chk('pl_a'), features: Object.fromEntries(FEATURES.map(([k]) => [k, chk('pl_f_' + k)])), updatedAt: Date.now(), createdAt: old?.createdAt || Date.now() };
+  const b = writeBatch(db); b.set(doc(db, 'plans', id || slugify(name) + '-' + rndStr(3)), d);
+  let n = 0;
+  if (old && chk('pl_apply')) S.stores.filter(s => s.planName === old.name).slice(0, 220).forEach(s => { n++; b.update(doc(db, 'stores', s.id), { planName: name, features: d.features, maxProducts: d.maxProducts, maxStaff: d.maxStaff }); b.set(doc(db, 'store_directory', s.id), dirFlags(d.features), { merge: true }); });
+  await b.commit(); closeModal(); toast('Plan saved' + (n ? ' • ' + n + ' customer(s) updated' : ''));
+});
+
+/* ===================== PAYMENTS & INVOICES PAGE ===================== */
+const payFiltered = () => { const q = S.payQ.toLowerCase().trim(); return payList().filter(p => (S.payF === 'All' || p.status === S.payF) && (!q || [p.store, p.plan, p.note, p.s?.licenseId, p.s?.ownerName, p.s?.phoneNumber].join(' ').toLowerCase().includes(q))).sort((a, b) => num(b.ts) - num(a.ts)); };
+const payChip = s => `<span class="chip ${s === 'Paid' ? 'bg-emerald-100 text-emerald-700' : s === 'Pending' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}">${esc(s)}</span>`;
+function payRows(l) {
+  return l.map(p => `<tr><td class="whitespace-nowrap">${esc(p.date)}</td><td><b>${esc(p.store)}</b><div class="text-xs text-slate-500">${esc(p.s?.licenseId)}</div></td><td>${esc(p.plan)}<div class="text-xs text-slate-400">${num(p.days)} days • ${p.type === 'renew' ? 'Renewal' : 'New'}</div></td><td class="font-semibold">${money(p.amount)}</td><td>${payChip(p.status)}</td><td class="text-xs max-w-[200px]">${esc(p.note)}</td>
+    <td class="whitespace-nowrap">${p.status === 'Pending' ? `<button class="${BGR}" onclick="A.payMark('${p.sid}',${p.idx})">Mark Paid</button> ` : ''}<button class="${BG}" onclick="A.admReceipt('${p.sid}',${p.idx})">🧾 Receipt</button></td></tr>`).join('') || '<tr><td colspan="7" class="text-center text-slate-400 py-8">No payments</td></tr>';
+}
+PAGES.payments = () => {
+  const l = payFiltered(), pend = S.renewReqs.filter(r => r.status === 'pending').sort((a, b) => b.ts - a.ts);
+  const html = title('💳 Payments & Invoices', `<button class="${BG}" onclick="A.payCsv()">⬇ CSV / Excel</button>`) + revenueHTML() +
+    (pend.length ? card(`<div class="font-semibold mb-2">Pending renewal requests from customers (${pend.length})</div><div class="space-y-2">${pend.map(r => `<div class="flex flex-wrap items-center justify-between gap-2 border rounded-lg p-2 text-sm"><div><b>${esc(r.storeName)}</b> • ${esc(r.planName)} • ${money(r.amount)}<div class="text-xs text-slate-500">Ref: ${esc(r.refNo)} • ${fdt(r.ts)}</div></div><div class="flex gap-2"><button class="${BGR}" onclick="A.admRenew('${esc(r.storeId)}','${r.id}')">Approve &amp; Renew</button><button class="${BG}" onclick="A.reqDismiss('${r.id}')">Dismiss</button></div></div>`).join('')}</div>`, 'mb-4') : '') +
+    card(`<div class="flex flex-wrap items-center gap-2 mb-3">${['All', 'Paid', 'Pending', 'Free / Trial'].map(f => `<button class="sz ${S.payF === f ? 'sel' : ''} !py-1.5" onclick="A.payFilter('${f}')">${f}</button>`).join('')}<input class="${IN} md:w-72 ml-auto" placeholder="🔍 Store / plan / license / phone" value="${esc(S.payQ)}" oninput="A.payQ(this.value)"></div>
+    <div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Store</th><th>Plan</th><th>Amount</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody id="payBody">${payRows(l)}</tbody></table></div><div id="payTot" class="text-sm font-semibold text-right mt-2">Listed total: ${money(sum(l, p => p.amount))}</div>`);
+  return { html };
+};
+A.payFilter = f => { S.payF = f; renderPage(); };
+A.payQ = v => { S.payQ = v; const l = payFiltered(); $('#payBody').innerHTML = payRows(l); $('#payTot').textContent = 'Listed total: ' + money(sum(l, p => p.amount)); };
+A.payCsv = () => csvDownload('subscription-payments-' + today(), ['Date', 'Store', 'License ID', 'Owner', 'Plan', 'Days', 'Type', 'Amount', 'Status', 'Note'], payFiltered().map(p => [p.date, p.store, p.s?.licenseId, p.s?.ownerName, p.plan, p.days, p.type, p.amount, p.status, p.note]));
+A.payMark = (sid, idx) => run(async () => {
+  if (!S.isSuper) throw new Error('Super Admin only'); const s = S.stores.find(x => x.id === sid), pays = (s.payments || []).map(p => ({ ...p }));
+  if (!pays[idx]) throw new Error('Payment not found'); pays[idx].status = 'Paid';
+  const upd = { payments: pays }; if (idx === pays.length - 1) upd.paymentStatus = 'Paid';
+  await updateDoc(doc(db, 'stores', sid), upd); toast('Marked as Paid');
+});
+
+/* ===================== EXPIRY & RENEWALS PAGE ===================== */
+const expList = () => {
+  const f = S.exF;
+  if (f === 'exp') return S.stores.filter(s => subState(s) === 'expired').sort((a, b) => num(b.expiryMs) - num(a.expiryMs));
+  return S.stores.filter(s => subState(s) === 'active' && daysLeft(s) <= num(f)).sort((a, b) => num(a.expiryMs) - num(b.expiryMs));
+};
+function expRows(l) {
+  return l.map(s => { const d = daysLeft(s), st = subState(s);
+    return `<tr><td><b>${esc(s.storeName)}</b><div class="text-xs text-slate-500">${esc(s.licenseId)}</div></td><td>${esc(s.ownerName)}</td><td>${esc(s.phoneNumber)}</td><td>${esc(s.planName)}</td><td class="whitespace-nowrap">${esc(s.expiryDate)}</td><td class="font-semibold ${st === 'expired' ? 'text-red-600' : d <= 3 ? 'text-orange-600' : 'text-amber-600'}">${st === 'expired' ? Math.abs(d) + ' day(s) ago' : d + ' day(s) left'}</td>
+    <td class="whitespace-nowrap"><button class="${BP}" onclick="A.admRenew('${s.id}')">Renew</button> <a class="${BG}" target="_blank" href="${wa(s.phoneNumber, remindText(s))}">💬 Remind</a>${S.waCfg?.endpoint ? ` <button class="${BG}" onclick="A.remindOne('${s.id}')">📲 Auto-send</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="text-center text-slate-400 py-8">Nothing to show 🎉</td></tr>';
+}
+PAGES.expiry = () => {
+  const l = expList(), tabs = [['7', 'Next 7 days'], ['15', 'Next 15 days'], ['30', 'Next 30 days'], ['exp', 'Expired']];
+  const html = title('⏳ Expiry & Renewals', S.waCfg?.endpoint && l.length ? `<button class="${BG}" onclick="A.remindAll()">📲 Send reminder to all listed (${l.length})</button>` : '') +
+    `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">${stat('Expiring in 7 days', S.stores.filter(s => subState(s) === 'active' && daysLeft(s) <= 7).length, 'text-orange-600')}${stat('Expired', S.stores.filter(s => subState(s) === 'expired').length, 'text-red-600')}${stat('Active', S.stores.filter(s => subState(s) === 'active').length, 'text-emerald-600')}${stat('Blocked', S.stores.filter(s => subState(s) === 'blocked').length, 'text-slate-600')}</div>` +
+    card(`<div class="flex flex-wrap gap-1 mb-3">${tabs.map(([k, t]) => `<button class="sz ${S.exF === k ? 'sel' : ''} !py-1.5" onclick="A.exFilter('${k}')">${t}</button>`).join('')}</div><div class="scroll-x"><table class="tbl"><thead><tr><th>Store</th><th>Customer</th><th>Phone</th><th>Plan</th><th>Expiry</th><th>Status</th><th></th></tr></thead><tbody>${expRows(l)}</tbody></table></div>`);
+  return { html };
+};
+A.exFilter = f => { S.exF = f; renderPage(); };
+A.remindOne = id => run(async () => { const s = S.stores.find(x => x.id === id); await waSend(s.phoneNumber, remindText(s)); toast('Reminder sent to ' + s.storeName); });
+A.remindAll = () => { const l = expList(); if (!confirm('Send a WhatsApp reminder to ' + l.length + ' customer(s)?')) return; run(async () => { let ok = 0, bad = 0; for (const s of l) { try { await waSend(s.phoneNumber, remindText(s)); ok++; } catch (e) { bad++; } } toast(ok + ' sent' + (bad ? ', ' + bad + ' failed' : ''), bad ? 'err' : 'ok'); }); };
+
+/* ===================== WHATSAPP & OTP API PAGE ===================== */
+const WA_TOGGLES = [['otp', '🔑 Login OTP Verification', 'Owner mobile + OTP login, and buyer OTP on the online store'], ['welcome', '👋 New Subscription & Store Link Welcome Message', 'Sent to the customer right after you create an account'], ['expiry', '⏰ Subscription Expiry Reminder', 'Auto-sent once a day, up to the reminder days before expiry (while this panel is open)'], ['order', '🛒 Online Store Order Notification', 'To the shopkeeper and to the buyer'], ['receipt', '🧾 POS Digital Receipt Share', 'One-tap auto-send button in POS']];
+const swHTML = (id, on) => `<label class="relative inline-flex items-center cursor-pointer flex-shrink-0"><input type="checkbox" id="${id}" class="sr-only peer" ${on ? 'checked' : ''}><div class="w-11 h-6 bg-slate-300 peer-checked:bg-indigo-600 rounded-full after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:w-5 after:h-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div></label>`;
+PAGES.whatsapp = () => {
+  const c = S.waCfg || {}, T = c.toggles || {};
+  const html = title('💬 WhatsApp & OTP API', `<button class="${BP}" onclick="A.waSave()">💾 Save Settings</button>`) +
+    card(`<div class="font-semibold mb-3">API Configuration</div><div class="grid md:grid-cols-2 gap-3">
+      <div><label class="${LBL}">Provider Type</label><select id="wa_pr" class="${IN}">${[['meta', 'Meta Cloud API'], ['custom', 'Custom Gateway'], ['apps_script', 'Apps Script Webhook']].map(([k, l]) => `<option value="${k}" ${c.provider === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label class="${LBL}">Sender Number (with country code)</label><input id="wa_sn" class="${IN}" value="${esc(c.sender)}" placeholder="919XXXXXXXXX"></div>
+      <div class="md:col-span-2"><label class="${LBL}">API Endpoint URL</label><input id="wa_ep" class="${IN}" value="${esc(c.endpoint)}" placeholder="https://graph.facebook.com/v20.0/PHONE_NUMBER_ID/messages  or  https://script.google.com/macros/s/.../exec"></div>
+      <div class="md:col-span-2"><label class="${LBL}">API Key / Token</label><input id="wa_key" type="password" autocomplete="new-password" class="${IN}" value="${esc(c.apiKey)}" placeholder="stored in admin_config — readable only by the Super Admin account"></div>
+      <div class="md:col-span-2"><label class="${LBL}">Public Relay URL (for OTP &amp; shop-side messages)</label><input id="wa_rl" class="${IN}" value="${esc(c.relay)}" placeholder="Needed only for Meta Cloud API. Leave empty for Custom / Apps Script — the Endpoint above is used."></div></div>
+      <div class="mt-3 text-xs bg-amber-50 border border-amber-200 rounded-lg p-2 text-amber-800"><b>Security:</b> the API Key is saved in a Super-Admin-only document and is sent only from this admin panel. Shop owners, staff and customers never receive it — their OTP / order / receipt messages go through the Public Relay URL, whose server holds the key itself.</div>
+      <div class="mt-3 flex flex-wrap gap-2 items-end"><div class="flex-1 min-w-[200px]"><label class="${LBL}">Test mobile number</label><input id="wa_tp" class="${IN}" placeholder="9XXXXXXXXX"></div><button class="${BGR}" onclick="A.waTest()">📲 Send Test Message</button></div>`, 'mb-4') +
+    card(`<div class="font-semibold mb-3">Automation (On / Off)</div><div class="divide-y">${WA_TOGGLES.map(([k, l, d]) => `<div class="flex items-center justify-between gap-3 py-3"><div><div class="font-semibold text-sm">${l}</div><div class="text-xs text-slate-500">${d}</div></div>${swHTML('wt_' + k, T[k])}</div>`).join('')}</div>`, 'mb-4') +
+    card(`<div class="font-semibold mb-2">🔐 Admin 2-Step Verification (optional)</div><div class="flex items-center justify-between gap-3 py-2"><div class="text-sm">Ask for a WhatsApp OTP after the email + password login of this admin panel</div>${swHTML('wa_2fa', c.adminTwoFA)}</div><div class="mt-2"><label class="${LBL}">Admin WhatsApp number</label><input id="wa_ap" class="${IN} md:w-72" value="${esc(c.adminPhone)}" placeholder="919XXXXXXXXX"></div><div class="text-xs text-slate-500 mt-2">Turn this on only after the OTP test works, otherwise you can lock yourself out.</div>`, 'mb-4') +
+    `<details class="bg-white rounded-xl border border-slate-200 p-4 text-sm"><summary class="font-semibold cursor-pointer">📘 Relay contract (what your Apps Script / Cloud Function must implement)</summary><div class="mt-3 space-y-2 text-slate-600">
+      <p>The app POSTs JSON (<code>Content-Type: text/plain</code>, so no CORS pre-flight) and expects JSON back: <code>{"ok":true}</code> or <code>{"ok":false,"error":"..."}</code>.</p>
+      <pre class="bg-slate-100 rounded p-2 text-xs overflow-x-auto">{ action:'send', to:'91XXXXXXXXXX', text:'...', storeId?, kind? }
+{ action:'otp_send',   phone, purpose:'owner_login' | 'buyer' | 'admin_2fa', storeId? }
+{ action:'otp_verify', phone, otp, purpose, storeId?, wantToken? }
+   → for owner_login the reply must include  customToken  (Firebase Admin createCustomToken for the owner's uid)
+   → for buyer + wantToken the reply must include customToken with claim  buyerPhone = last 10 digits</pre>
+      <p>Your relay must generate / expire the OTP (e.g. 5 minutes, max 3 tries), rate-limit requests, and map the phone to the registered owner. OTP verification and custom tokens can only be done safely on a server — never in this browser code.</p></div></details>`;
+  return { html };
+};
+const readWa = () => ({ provider: val('wa_pr'), endpoint: val('wa_ep').trim(), apiKey: val('wa_key').trim(), sender: val('wa_sn').trim(), relay: val('wa_rl').trim(), toggles: Object.fromEntries(WA_TOGGLES.map(([k]) => [k, chk('wt_' + k)])), adminTwoFA: chk('wa_2fa'), adminPhone: val('wa_ap').trim(), updatedAt: Date.now() });
+async function saveWa() {
+  if (!S.isSuper) throw new Error('Super Admin only'); const c = readWa();
+  if (c.endpoint && !/^https:\/\//i.test(c.endpoint)) throw new Error('API Endpoint must start with https://');
+  if (c.relay && !/^https:\/\//i.test(c.relay)) throw new Error('Public Relay URL must start with https://');
+  if (c.adminTwoFA && (!c.adminPhone || !relayUrl(c))) throw new Error('Admin 2-step needs the admin WhatsApp number and a working endpoint / relay');
+  const b = writeBatch(db); b.set(doc(db, 'admin_config', 'whatsapp'), c); b.set(doc(db, 'public_config', 'whatsapp'), { endpoint: relayUrl(c), toggles: c.toggles, updatedAt: c.updatedAt }); await b.commit(); S.waCfg = c; return c;
+}
+A.waSave = () => run(async () => { await saveWa(); toast('WhatsApp & OTP settings saved'); });
+A.waTest = () => run(async () => { const p = val('wa_tp').trim(); if (p.replace(/\D/g, '').length < 10) throw new Error('Enter a test mobile number'); await saveWa(); await waSend(p, '✅ Test message from ' + (S.store?.storeName || 'Garment Store ERP') + ' — WhatsApp API is working.'); toast('Test message sent'); });
+
+/* ===================== ADMIN SETTINGS PAGE ===================== */
+PAGES.adminset = () => {
+  const P = PAYMENT;
+  const html = title('⚙ Admin Settings', `<button class="${BP}" onclick="A.sysSave()">💾 Save Settings</button>`) +
+    card(`<div class="font-semibold mb-1">Payment &amp; Support details <span class="text-xs font-normal text-slate-500">— shown to customers on their Renew screen (public)</span></div><div class="grid md:grid-cols-2 gap-3 mt-3">
+      <div><label class="${LBL}">Support WhatsApp number (with country code)</label><input id="sy_wa" class="${IN}" value="${esc(P.supportWhatsapp)}" placeholder="919XXXXXXXXX"></div>
+      <div><label class="${LBL}">UPI ID</label><input id="sy_upi" class="${IN}" value="${esc(P.upiId)}" placeholder="yourname@upi"></div>
+      <div class="md:col-span-2"><label class="${LBL}">UPI QR image URL (optional)</label><input id="sy_qr" class="${IN}" value="${esc(P.qrImage)}"></div>
+      <div class="md:col-span-2"><label class="${LBL}">Bank details (optional)</label><textarea id="sy_bank" rows="3" class="${IN}">${esc(P.bankInfo)}</textarea></div>
+      <div><label class="${LBL}">Show renewal reminder before expiry (days)</label><input id="sy_rd" type="number" min="1" class="${IN}" value="${REMIND_DAYS}"></div></div>`, 'mb-4') +
+    card(`<div class="font-semibold mb-2">System</div><div class="grid md:grid-cols-2 gap-3 text-sm"><div><div class="text-xs text-slate-500">Super Admin email</div><div class="font-semibold">${esc(SUPER_ADMIN_EMAIL)}</div></div><div><div class="text-xs text-slate-500">Firebase project</div><div class="font-semibold">${esc(firebaseConfig.projectId)}</div></div><div><div class="text-xs text-slate-500">Subscription plans</div><div class="font-semibold">${PLANS.length} ${S.plansFromDb ? '(saved in database)' : '(built-in defaults)'}</div></div><div><div class="text-xs text-slate-500">Customers</div><div class="font-semibold">${S.stores.length}</div></div></div>
+      <div class="flex flex-wrap gap-2 mt-3"><button class="${BG}" onclick="A.go('plans')">Manage plans</button><button class="${BG}" onclick="A.go('whatsapp')">WhatsApp / OTP / 2-step</button>${S.plansFromDb ? '' : `<button class="${BP}" onclick="A.plSeed()">Save default plans to database</button>`}</div>`);
+  return { html };
+};
+A.sysSave = () => run(async () => {
+  if (!S.isSuper) throw new Error('Super Admin only');
+  const d = { supportWhatsapp: val('sy_wa').replace(/\D/g, ''), upiId: val('sy_upi').trim(), qrImage: val('sy_qr').trim(), bankInfo: val('sy_bank').trim(), remindDays: Math.max(1, Math.floor(num(val('sy_rd'))) || 5), updatedAt: Date.now() };
+  await setDoc(doc(db, 'public_config', 'system'), d); Object.assign(PAYMENT, { supportWhatsapp: d.supportWhatsapp, upiId: d.upiId, qrImage: d.qrImage, bankInfo: d.bankInfo }); REMIND_DAYS = d.remindDays; toast('Admin settings saved');
+});
+
 /* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
+/* public (non-secret) config: relay URL + automation switches, payment / support details */
+onSnapshot(doc(db, 'public_config', 'whatsapp'), d => { S.waPub = d.exists() ? d.data() : {}; if (!S.user && $('#lgForm') && S.loginMode !== 'p' && !val('lgId') && !val('lgPw')) renderLogin(); }, () => { });
+onSnapshot(doc(db, 'public_config', 'system'), d => { if (!d.exists()) return; const x = d.data(); Object.assign(PAYMENT, { supportWhatsapp: x.supportWhatsapp || '', upiId: x.upiId || '', qrImage: x.qrImage || '', bankInfo: x.bankInfo || '' }); if (num(x.remindDays) > 0) REMIND_DAYS = num(x.remindDays); }, () => { });
 if (view === 'shop') startShop(); else { onAuthStateChanged(auth, handleUser); }
