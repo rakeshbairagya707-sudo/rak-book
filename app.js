@@ -974,7 +974,7 @@ A.posBD = v => { S.pos.billDisc = Math.max(0, num(v)); posLive(); };
 A.posQD = (v, t) => { S.pos.billDisc = num(v); S.pos.discType = t; posRender(); };
 A.posNum = (k, v) => { S.pos[k] = Math.max(0, num(v)); posLive(); };
 A.posGiven = n => { S.pos.tendered = n === 'exact' ? posCalc().pay.cash : n; const e = $('#posGiven'); if (e) e.value = S.pos.tendered || ''; posLive(); };
-A.posClear = () => { Object.assign(S.pos, { date: '', memo: '', editId: '', orig: null, cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [] }); posRender(); };
+A.posClear = () => { Object.assign(S.pos, { date: '', memo: '', editId: '', orig: null, cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [] }); posRender(); const m = $('#posMeta'); if (m) m.innerHTML = posMetaHTML(); };
 A.posApplyCredit = n => { S.pos.exch = num(n); closeModal(); if (S.page !== 'pos') A.go('pos'); else posRender(); toast('Exchange credit ' + money(n) + ' applied to the current bill', 'info'); };
 
 A.posEdit = i => {
@@ -1200,6 +1200,8 @@ A.posCheckout = () => run(async () => {
   Object.entries(due).forEach(([id, d]) => { if (d) b.update(sdoc('customers', id), { due: increment(d) }); });
   await b.commit();
   if (old) await forgetReceipt(old.id);
+  const at = S.sales.findIndex(x => x.id === sref.id), saved = { id: sref.id, ...sale };
+  if (at >= 0) S.sales[at] = saved; else S.sales.push(saved);
   A.posClear();
   LAST.sale = { id: sref.id, ...sale };
   A.invPreview(sref.id, paperSize(), true);                          // preview first — never closes straight away
@@ -2589,7 +2591,7 @@ function nextNo(date) {
 }
 function posMetaHTML() {
   const p = S.pos, d = p.date || today();
-  return `<div class="flex items-center gap-2"><label class="text-xs font-bold text-slate-600 whitespace-nowrap">Memo No</label><input id="posMemo" class="${IN} !py-1.5 !w-48 font-mono" value="${esc(p.memo)}" placeholder="${esc(nextNo(d))}" autocomplete="off" oninput="A.posMeta('memo',this.value)"></div>
+  return `<div class="flex items-center gap-2"><label class="text-xs font-bold text-slate-600 whitespace-nowrap">Memo No</label><input id="posMemo" class="${IN} !py-1.5 !w-48 font-mono" value="${esc(p.memo || nextNo(d))}" autocomplete="off" onfocus="this.select()" oninput="A.posMeta('memo',this.value)" onblur="if(!this.value.trim())this.value=this.placeholder" placeholder="${esc(nextNo(d))}"></div>
   <div class="flex items-center gap-2"><label class="text-xs font-bold text-slate-600">Date</label><input id="posDate" type="date" class="${IN} !py-1.5 !w-44" value="${d}" onchange="A.posMeta('date',this.value)"></div>
   ${p.date && p.date !== today() ? '<span class="chip bg-amber-100 text-amber-800">⚠ Not today’s date</span>' : ''}
   ${p.editId ? `<span class="chip bg-red-100 text-red-700">✏️ Editing saved bill</span><button class="${BR} !py-1" onclick="A.posClear()">Stop editing</button>` : ''}`;
