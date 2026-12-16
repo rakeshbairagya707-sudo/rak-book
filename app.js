@@ -188,7 +188,7 @@ const DEF_SETTINGS = { storeName: 'My Garment Store', tagline: '', address: '', 
 const S = {
   user: null, page: 'dashboard', settings: { ...DEF_SETTINGS }, loaded: {},
   items: [], customers: [], suppliers: [], sales: [], returns: [], purchases: [], expenses: [], orders: [], users: [], duePays: [], supPays: [], cash: {},
-  pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, showProfit: false, colOpen: false, charges: [] }, bc: null,
+  pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, showProfit: false, colOpen: false, charges: [] }, bc: null,
   inv: { q: '', cat: '' }, ordF: 'Pending', expTab: 'exp', cashDate: today(), dueQ: '', userF: 'all',
   rep: { tab: 'sales', from: addDays(today(), -30), to: today() },
   chart: null,
@@ -404,10 +404,10 @@ function renderShell() {
   renderPage(); updateBadges();
 }
 function applySide() {                         // the POS opens full-width without the sidebar; "☰ Menu" slides it in on demand
-  const s = $('#side'); if (!s) return; const pos = S.page === 'pos';
+  const s = $('#side'); if (!s) return; const pos = S.page === 'pos' || S.page === 'purchase'; const ct = $('#content'); if (ct) ct.style.padding = pos ? '8px' : '';
   s.style.display = pos ? 'none' : ''; s.style.position = pos ? 'fixed' : ''; s.style.zIndex = pos ? '60' : ''; s.style.left = pos ? '0' : ''; s.style.top = pos ? '0' : ''; s.style.flexDirection = '';
 }
-A.menu = () => { const s = $('#side'); if (!s) return; if (S.page === 'pos') { const open = s.style.display === 'flex'; s.style.display = open ? 'none' : 'flex'; s.style.flexDirection = 'column'; return; } s.classList.toggle('hidden'); s.classList.toggle('flex'); };
+A.menu = () => { const s = $('#side'); if (!s) return; if (S.page === 'pos' || S.page === 'purchase') { const open = s.style.display === 'flex'; s.style.display = open ? 'none' : 'flex'; s.style.flexDirection = 'column'; return; } s.classList.toggle('hidden'); s.classList.toggle('flex'); };
 A.go = p => { S.page = p; if (window.innerWidth < 768) { const s = $('#side'); s.classList.add('hidden'); s.classList.remove('flex'); } renderPage(); window.scrollTo(0, 0); };
 function updateBadges() {
   const n = S.orders.filter(o => o.status === 'Pending').length;
@@ -844,23 +844,23 @@ const pf = v => parseFloat(String(v ?? '').replace(/[^0-9.\-]/g, '')) || 0;
 const thumbImg = (src, cls = 'w-10 h-10') => src ? `<img src="${esc(src)}" class="${cls} rounded-lg object-cover flex-shrink-0" onerror="this.style.display='none'">` : `<div class="${cls} rounded-lg bg-slate-100 flex items-center justify-center flex-shrink-0">👕</div>`;
 
 PAGES.pos = () => {
-  const c = posCalc();
-  const html = `<div class="border-2 border-indigo-300 rounded-2xl bg-slate-50 shadow-md p-3 md:p-4">
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-3 border-b border-slate-200"><div class="flex items-center gap-2"><button class="${BG}" onclick="A.menu()">☰ Menu</button><h2 class="text-xl font-bold">🧾 POS Billing</h2></div>
-      <div class="flex flex-wrap gap-2 text-sm"><button class="${BP}" onclick="A.quickAdd('pos')">+ Quick Add <kbd>F8</kbd></button><button class="${BG}" onclick="A.recentBills()">🧾 Recent Bills</button><button class="${BG}" onclick="A.retForm()">↩ Return / Exchange</button><button class="${BG}" onclick="A.printSettings()">🖨 Print Settings</button><button class="${BG}" title="Keyboard shortcuts" onclick="A.posKeys()">⌨</button></div></div>
-    <div id="posCart"><div class="grid lg:grid-cols-[minmax(0,1fr)_310px] gap-3 items-start">
-      <div class="bg-white rounded-xl shadow-sm border border-slate-200 relative">
-        <div class="bg-sky-100 text-sky-800 text-center text-[11px] font-bold tracking-wide py-1 rounded-t-xl">ITEMS</div>
-        <div class="p-3 flex flex-wrap gap-2 items-center">
-          <div class="relative flex-1 min-w-[230px]"><input id="posQ" class="${IN} pr-16" placeholder="Scan barcode or search items using name, model, ..." value="${esc(S.pos.q)}" autocomplete="off" oninput="A.posQ(this.value)" onkeydown="if(event.key==='Enter')A.posScan(this.value)"><button class="absolute right-8 top-1/2 -translate-y-1/2 text-slate-400 px-1" title="Clear" onclick="A.posQClear()">✕</button><span class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
+  const c = posCalc(), hb = 'rounded-lg bg-white/20 hover:bg-white/35 px-3 py-1';
+  const html = `<div class="fs-page border-4 border-indigo-400 rounded-2xl bg-gradient-to-br from-indigo-50 via-sky-50 to-emerald-50 shadow-lg p-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white px-3 py-1.5"><div class="flex items-center gap-2"><button class="${hb} text-sm" onclick="A.menu()">☰ Menu</button><h2 class="text-lg font-bold">🧾 POS Billing</h2></div>
+      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.quickAdd('pos')">+ Quick Add <kbd>F8</kbd></button><button class="${hb}" onclick="A.recentBills()">🧾 Recent Bills</button><button class="${hb}" onclick="A.retForm()">↩ Return / Exchange</button><button class="${hb}" onclick="A.printSettings()">🖨 Print Settings</button><button class="${hb}" title="Keyboard shortcuts" onclick="A.posKeys()">⌨</button></div></div>
+    <div id="posCart" class="fs-body flex flex-col gap-2"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-2 lg:gap-0">
+      <div class="flex flex-col min-h-0 bg-white rounded-xl border-2 border-sky-300 lg:rounded-r-none lg:border-r-[5px] lg:border-r-indigo-500 relative">
+        <div class="bg-gradient-to-r from-sky-100 to-indigo-100 text-sky-800 text-center text-[11px] font-bold tracking-widest py-1 rounded-t-lg">ITEMS</div>
+        <div class="p-2 flex flex-wrap gap-2 items-center">
+          <div class="relative flex-1 min-w-[230px]"><input id="posQ" class="${IN} pr-16" placeholder="Scan barcode or search item name, then press Enter" value="${esc(S.pos.q)}" autocomplete="off" oninput="A.posQ(this.value)" onkeydown="if(event.key==='Enter')A.posScan(this.value)"><button class="absolute right-8 top-1/2 -translate-y-1/2 text-slate-400 px-1" title="Clear" onclick="A.posQClear()">✕</button><span class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
             <div id="posGrid" class="${S.pos.q.trim() ? '' : 'hidden'} absolute z-30 left-0 right-0 top-full mt-1 bg-white border rounded-xl shadow-xl p-2 space-y-2 max-h-[60vh] overflow-y-auto">${posResults()}</div></div>
           <div class="flex flex-wrap gap-1 text-xs"><button class="${BG} !py-2 !px-3" onclick="A.posHold()">⏸ Hold / Draft</button><button id="heldBtn" class="${BG} !py-2 !px-3" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-2 !px-3" title="Customize Columns" onclick="A.posCols()">☰ Columns</button></div>
         </div>
-        <div id="posTbl" class="px-3 pb-3">${posTblHTML(c)}</div>
+        <div id="posTbl" class="px-2 pb-2 flex-1 min-h-0 flex flex-col">${posTblHTML(c)}</div>
       </div>
-      <div id="posSide" class="space-y-3">${posSideHTML(c)}</div>
+      <div id="posSide" class="min-h-0 overflow-y-auto lg:pl-3 space-y-2">${posSideHTML(c)}</div>
     </div>
-    <div id="posBar" class="sticky bottom-0 z-20 mt-3 bg-white border-2 border-indigo-200 rounded-xl shadow-lg px-4 py-3">${posBarHTML(c)}</div></div></div>`;
+    <div id="posBar" class="shrink-0 bg-white border-[3px] border-indigo-500 rounded-xl shadow-lg px-3 py-2">${posBarHTML(c)}</div></div></div>`;
   return { html, after: () => { if (!can('canCreateBill')) toast('You can view POS but cannot create bills', 'info'); const q = $('#posQ'); if (q && !$('#modal')) q.focus(); } };
 };
 function posRender() {
@@ -872,8 +872,9 @@ function posRender() {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#modal')) { closeModal(); return; }
   if (S.page !== 'pos' || !S.user || !$('#posCart') || $('#modal')) return;
-  const k = e.key, pm = { F1: 'Cash', F2: 'Card', F3: 'UPI', F4: 'Due' };
-  if (pm[k]) { e.preventDefault(); A.posSet('payMode', pm[k]); }
+  const k = e.key, pm = { F1: 'cash', F2: 'card', F3: 'upi' };
+  if (pm[k]) { e.preventDefault(); A.posFill(pm[k]); const el = $('#pay_' + pm[k]); if (el) { el.focus(); el.select(); } }
+  else if (k === 'F4') { e.preventDefault(); S.pos.pay = { cash: 0, upi: 0, card: 0 }; posRender(); toast('Payments cleared — the bill will be kept as Due (বাকি)', 'info'); }
   else if (k === 'F6') { e.preventDefault(); const d = $('#posBD'); if (d) d.focus(); }
   else if (k === 'F7') { e.preventDefault(); A.custForm(true); }
   else if (k === 'F8') { e.preventDefault(); A.quickAdd('pos'); }
@@ -890,7 +891,7 @@ function colPopHTML() {
   return `<div class="absolute right-3 top-14 z-30 w-64 bg-white border rounded-xl shadow-xl p-3 text-sm"><div class="flex justify-between items-center mb-2"><b>Customize Columns</b><button class="text-indigo-600 text-xs font-semibold" onclick="A.posViewReset()">Reset</button></div>${L.map(([k, l, f]) => `<label class="flex items-center gap-2 py-1 ${f ? 'opacity-60' : 'cursor-pointer'}"><input type="checkbox" ${f || V[k] ? 'checked' : ''} ${f ? 'disabled' : ''} onchange="A.posView('${k}',this.checked)"> ${l}</label>`).join('')}<button class="${BG} w-full mt-2 !py-1" onclick="A.posCols()">Close</button></div>`;
 }
 A.posViewReset = () => { Object.assign(VIEW, { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false }); LS.set('posView', VIEW); posGridRefresh(); posRender(); };
-A.posKeys = () => modal('⌨ Keyboard shortcuts', `<div class="text-sm space-y-1"><div><kbd>/</kbd> search item</div><div><kbd>F1</kbd> Cash • <kbd>F2</kbd> Card • <kbd>F3</kbd> UPI • <kbd>F4</kbd> Due</div><div><kbd>F6</kbd> Invoice discount • <kbd>F7</kbd> New customer</div><div><kbd>F8</kbd> Quick add product • <kbd>F9</kbd> Save &amp; Preview</div></div>`);
+A.posKeys = () => modal('⌨ Keyboard shortcuts', `<div class="text-sm space-y-1"><div><kbd>/</kbd> search item</div><div><kbd>F1</kbd> Cash • <kbd>F2</kbd> Card • <kbd>F3</kbd> PhonePe/UPI (each fills the remaining amount) • <kbd>F4</kbd> clear payments (Due)</div><div><kbd>F6</kbd> Invoice discount • <kbd>F7</kbd> New customer</div><div><kbd>F8</kbd> Quick add product • <kbd>F9</kbd> Save &amp; Preview</div></div>`);
 A.posView = (k, v) => { VIEW[k] = !!v; LS.set('posView', VIEW); posGridRefresh(); posRender(); };
 
 /* ---- search results (nothing is listed until the user searches / scans) ---- */
@@ -935,16 +936,17 @@ A.posLine = (i, k, v) => { const l = S.pos.cart[i]; if (!l) return; l[k] = k ===
 A.posDisc = i => { const l = S.pos.cart[i]; if (!l) return; const v = val('dv_' + i).trim(); l.dtxt = v ? v + (val('du_' + i) === '%' ? '%' : '') : ''; posLive(); };
 A.posChargeAdd = () => { const n = val('ch_n').trim(), a = Math.max(0, num(val('ch_a'))); if (!n || !a) return toast('Enter a charge name and amount', 'err'); S.pos.charges.push({ name: n, amt: a }); posRender(); };
 A.posChargeRm = i => { S.pos.charges.splice(i, 1); posRender(); };
-A.posPaid = () => { if (!S.pos.cart.length) return toast('Cart is empty', 'err'); if (['Due', 'Split'].includes(S.pos.payMode)) S.pos.payMode = 'Cash'; S.pos.tendered = posCalc().pay.cash; posRender(); toast('Marked as fully paid (' + S.pos.payMode + ')', 'info'); };
+A.posPaidOld = () => { if (!S.pos.cart.length) return toast('Cart is empty', 'err'); if (['Due', 'Split'].includes(S.pos.payMode)) S.pos.payMode = 'Cash'; S.pos.tendered = posCalc().pay.cash; posRender(); toast('Marked as fully paid (' + S.pos.payMode + ')', 'info'); };
 A.posFree = (i, v) => { const l = S.pos.cart[i]; if (!l) return; const st = keepStock(l); let f = Math.max(0, Math.floor(num(v))); if (l.qty + f > st) { f = Math.max(0, st - l.qty); toast('Only ' + st + ' in stock (billed + free)', 'err'); } l.free = f; posRender(); };
 A.posRm = i => { S.pos.cart.splice(i, 1); posRender(); };
 A.posSet = (k, v) => { S.pos[k] = v; posRender(); };
-A.posPay = (k, v) => { S.pos.pay[k] = num(v); posLive(); };
+A.posPay = (k, v) => { S.pos.payMode = 'Multi'; S.pos.pay[k] = Math.max(0, num(v)); posLive(); };
+A.posFill = k => { S.pos.payMode = 'Multi'; const c = posCalc(), cur = num(S.pos.pay[k]), rest = Math.max(0, c.total - (c.paid - cur)); S.pos.pay[k] = rest; const e = $('#pay_' + k); if (e) e.value = rest || ''; posLive(); };
 A.posBD = v => { S.pos.billDisc = Math.max(0, num(v)); posLive(); };
 A.posQD = (v, t) => { S.pos.billDisc = num(v); S.pos.discType = t; posRender(); };
 A.posNum = (k, v) => { S.pos[k] = Math.max(0, num(v)); posLive(); };
 A.posGiven = n => { S.pos.tendered = n === 'exact' ? posCalc().pay.cash : n; const e = $('#posGiven'); if (e) e.value = S.pos.tendered || ''; posLive(); };
-A.posClear = () => { Object.assign(S.pos, { cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Cash', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [] }); posRender(); };
+A.posClear = () => { Object.assign(S.pos, { cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [] }); posRender(); };
 A.posApplyCredit = n => { S.pos.exch = num(n); closeModal(); if (S.page !== 'pos') A.go('pos'); else posRender(); toast('Exchange credit ' + money(n) + ' applied to the current bill', 'info'); };
 
 A.posEdit = i => {
@@ -986,20 +988,21 @@ function posCalc() {
   let bd = p.discType === '%' ? sub * num(p.billDisc) / 100 : num(p.billDisc); bd = Math.min(Math.max(0, bd), sub);
   const exchRaw = Math.max(0, num(p.exch)), exch = Math.min(exchRaw, sub - bd), ex = sum(p.charges || [], x => x.amt), total = Math.round(sub - bd - exch + ex), ratio = sub ? (sub - bd - exch) / sub : 1;
   const tax = sum(lines, l => l.net * ratio * num(l.it.gst) / (100 + num(l.it.gst)));
-  const m = p.payMode; let pay;
+  const m = p.payMode; let pay, paid, change = 0;
   if (m === 'Cash') pay = { cash: total, upi: 0, card: 0, due: 0 }; else if (m === 'UPI') pay = { cash: 0, upi: total, card: 0, due: 0 };
   else if (m === 'Card') pay = { cash: 0, upi: 0, card: total, due: 0 }; else if (m === 'Due') pay = { cash: 0, upi: 0, card: 0, due: total };
-  else { const c = num(p.pay.cash), u = num(p.pay.upi), k = num(p.pay.card); pay = { cash: c, upi: u, card: k, due: Math.max(0, total - c - u - k) }; }
+  else { const c = num(p.pay.cash), u = num(p.pay.upi), k = num(p.pay.card); paid = c + u + k; change = Math.max(0, paid - total); pay = { cash: Math.max(0, c - change), upi: u, card: k, due: Math.max(0, total - paid) }; }   // Cash + PhonePe + Card, any mix
+  if (paid === undefined) paid = pay.cash + pay.upi + pay.card;
   const rb = sub ? (sub - bd) / sub : 1;
   lines.forEach(l => { l.lcost = costOf(l.it, l.size) * (l.qty + num(l.free)); l.eff = l.net * rb; l.profit = l.eff - l.lcost; });
   const pl = lines.filter(l => l.lcost > 0), profit = sum(pl, l => l.profit), pbase = sum(pl, l => l.eff);
-  return { lines, sub, bd, exch, excess: exchRaw - exch, total, ratio, tax, pay, mrpTotal, qty: sum(lines, l => l.qty), free: sum(lines, l => num(l.free)), ex, saved: Math.max(0, mrpTotal - (sub - bd)), profit, pbase, pMissing: lines.length - pl.length };
+  return { lines, sub, bd, exch, excess: exchRaw - exch, total, ratio, tax, pay, paid, change, mrpTotal, qty: sum(lines, l => l.qty), free: sum(lines, l => num(l.free)), ex, saved: Math.max(0, mrpTotal - (sub - bd)), profit, pbase, pMissing: lines.length - pl.length };
 }
 const savedTxt = l => { const s = num(l.mrp) * l.qty - l.net; return s > 0.5 ? 'saved ' + money(s) : ''; };
 function posLive() {
   const c = posCalc();
   c.lines.forEach((l, i) => { const a = $('#la_' + i); if (a) a.textContent = money(l.net); const s = $('#ls_' + i); if (s) s.textContent = savedTxt(l); const pp = $('#lp_' + i); if (pp) pp.innerHTML = profitCell(l); const nr = $('#ln_' + i); if (nr) nr.textContent = money(l.qty ? l.net / l.qty : 0); });
-  [['#posTot', posTotHTML(c)], ['#posSum', posSumHTML(c)], ['#posDue', posDueHTML(c)], ['#posChg', posChgHTML(c)], ['#posBarTot', money(c.total)], ['#posBarSave', money(c.saved)], ['#posBarProf', profBarHTML(c)], ['#posExchRes', posExchRes(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
+  [['#posTot', posTotHTML(c)], ['#posSum', posSumHTML(c)], ['#posPaySum', posPaySumHTML(c)], ['#posChg', posChgHTML(c)], ['#posBarQty', c.qty + (c.free ? ' + ' + c.free + ' free' : '')], ['#posBarMrp', money(c.mrpTotal)], ['#posBarDisc', money(c.saved)], ['#posBarTot', money(c.total)], ['#posBarSave', money(c.saved)], ['#posBarProf', profBarHTML(c)], ['#posExchRes', posExchRes(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
 }
 const profitCell = l => l.lcost > 0 && l.eff > 0 ? `<span class="${l.profit < 0 ? 'text-red-600' : 'text-emerald-700'} font-semibold">${money(l.profit)}</span><div class="text-[10px] opacity-70">${(l.profit / l.eff * 100).toFixed(1)}%</div>` : '<span class="text-slate-400">—</span>';
 const profitOn = () => S.pos.showProfit && can('canViewProfit');
@@ -1007,7 +1010,7 @@ function posTblHTML(c) {
   const V = VIEW, pr = profitOn(), pur = can('canViewCostPrice') && V.pur;
   const head = `<tr>${V.sno ? '<th>S.No.</th>' : ''}${V.img ? '<th>Image</th>' : ''}${V.item ? '<th>Item / Description</th>' : ''}${V.qty ? '<th>Qty</th>' : ''}${V.free ? '<th>Free Qty</th>' : ''}${V.mrp ? '<th>MRP</th>' : ''}${pur ? '<th>Purchase Rate</th>' : ''}${V.sell ? '<th>Rate</th>' : ''}${V.disc ? '<th>Discount</th>' : ''}${V.net ? '<th>Net Rate</th>' : ''}${pr ? '<th class="text-right">✂️ Profit</th>' : ''}<th class="text-right">Total (₹)</th><th></th></tr>`;
   const rows = c.lines.length ? c.lines.map((l, i) => { const dt = String(l.dtxt ?? ''), isP = dt.includes('%'), dv = dt ? pf(dt) : '', gst = num(l.it.gst), stk = num(l.it.sizeStock?.[l.size]);
-    return `<tr>${V.sno ? `<td class="text-slate-500">${i + 1}</td>` : ''}${V.img ? `<td>${thumbImg(l.it.photo, 'w-12 h-12')}</td>` : ''}
+    return `<tr>${V.sno ? `<td class="text-slate-500">${i + 1}</td>` : ''}${V.img ? `<td>${thumbImg(l.it.photo, 'w-9 h-9')}</td>` : ''}
     ${V.item ? `<td class="min-w-[150px]"><div class="font-semibold">${esc(l.name || l.it.name)}</div><div class="flex flex-wrap gap-1 mt-0.5 text-[10px]"><span class="chip bg-slate-100">${esc(lineLbl(l, l.it.id ? l.it : null))}</span><span class="chip bg-sky-50 text-sky-700">Stock: ${stk}</span>${gst ? `<span class="chip bg-amber-50 text-amber-700">GST ${gst}%</span>` : ''}</div></td>` : ''}
     ${V.qty ? `<td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-12 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},1)">+</button><div class="text-[10px] text-slate-400 text-center">PCS</div></td>` : ''}
     ${V.free ? `<td><input type="number" min="0" value="${num(l.free)}" onchange="A.posFree(${i},this.value)" class="border rounded w-12 text-center py-0.5"></td>` : ''}
@@ -1020,7 +1023,7 @@ function posTblHTML(c) {
     <td class="text-right whitespace-nowrap"><b id="la_${i}">${money(l.net)}</b><div id="ls_${i}" class="text-[10px] text-emerald-600">${savedTxt(l)}</div></td>
     <td class="whitespace-nowrap"><button title="Edit item" onclick="A.posEdit(${i})">✏️</button> <button class="text-red-500" title="Remove" onclick="A.posRm(${i})">🗑</button></td></tr>`; }).join('')
     : `<tr><td colspan="12" class="text-center text-slate-400 py-12"><div class="text-4xl mb-1">🔍</div>Scan a barcode or search an item above to add a new row</td></tr>`;
-  return `${S.pos.colOpen ? colPopHTML() : ''}<div class="scroll-x max-h-[52vh] overflow-y-auto"><table class="tbl text-xs"><thead>${head}</thead><tbody>${rows}</tbody></table></div><div class="mt-2">${posSumHTML(c)}</div>`;
+  return `${S.pos.colOpen ? colPopHTML() : ''}<div class="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200"><table class="tbl text-xs"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
 }
 /* summary line under the table: Total Qty / Total MRP / Total Discount (vs MRP) / Final Price */
 const posSumHTML = c => `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs bg-slate-50 border rounded-lg p-2"><div><div class="text-slate-500">Total Quantity</div><b class="text-base">${c.qty} pcs${c.free ? ' + ' + c.free + ' free' : ''}</b></div><div><div class="text-slate-500">Total MRP</div><b class="text-base">${money(c.mrpTotal)}</b></div><div><div class="text-slate-500">Total Discount</div><b class="text-base text-emerald-700">${money(c.saved)}</b></div><div><div class="text-slate-500">Final Price</div><b class="text-base text-indigo-700">${money(c.total)}</b></div></div>`;
@@ -1034,36 +1037,31 @@ function posExchRes(c) {
   if (need <= 0) return eq + `<div class="text-sm text-slate-600 mt-1">No cash payable in this payment mode.</div>`;
   return eq + (diff >= 0 ? `<div class="mt-2 rounded-xl bg-emerald-600 text-white text-center py-3"><div class="text-xs opacity-90">Cash to return to customer</div><div class="text-3xl font-extrabold">${money(diff)}</div><div class="text-xs opacity-90">${money(given)} given − ${money(need)} bill</div></div>` : `<div class="mt-2 rounded-xl bg-red-600 text-white text-center py-3"><div class="text-xs opacity-90">Customer still has to pay</div><div class="text-3xl font-extrabold">${money(-diff)}</div></div>`);
 }
-const sbox = (t, cls, inner) => `<div class="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"><div class="${cls} text-center text-[11px] font-bold tracking-wide py-1">${t}</div><div class="p-3">${inner}</div></div>`;
+const sbox = (t, cls, inner) => `<div class="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"><div class="${cls} text-center text-[11px] font-bold tracking-wide py-1">${t}</div><div class="p-2.5">${inner}</div></div>`;
 function posChgHTML(c) {
   const given = num(S.pos.tendered), need = c.pay.cash, diff = given - need;
   if (!given || need <= 0) return '₹0'; return diff >= 0 ? `<span class="text-emerald-700">${money(diff)}</span>` : `<span class="text-red-600">Short ${money(-diff)}</span>`;
 }
+const posPaySumHTML = c => `<div class="grid grid-cols-3 gap-1 text-center"><div class="rounded-lg bg-indigo-50 border border-indigo-200 py-1"><div class="text-[10px] text-slate-500">Final Price</div><b class="text-indigo-700">${money(c.total)}</b></div><div class="rounded-lg bg-emerald-50 border border-emerald-200 py-1"><div class="text-[10px] text-slate-500">Total Paid</div><b class="text-emerald-700">${money(c.paid)}</b></div><div class="rounded-lg py-1 border ${c.pay.due > 0 ? 'bg-red-50 border-red-300' : 'bg-emerald-50 border-emerald-200'}"><div class="text-[10px] text-slate-500">Due / Remaining</div><b class="${c.pay.due > 0 ? 'text-red-600' : 'text-emerald-700'}">${money(c.pay.due)}</b></div></div>${c.change > 0 ? `<div class="mt-1.5 rounded-xl bg-emerald-600 text-white text-center py-1.5"><div class="text-[10px] uppercase tracking-widest opacity-90">Return change to customer</div><div class="text-2xl font-extrabold leading-tight">${money(c.change)}</div></div>` : ''}${c.pay.due > 0 && c.lines.length && !S.pos.cust ? '<div class="text-[11px] text-red-600 mt-1">Select a saved customer to keep this as a due (বাকি) bill.</div>' : ''}`;
 function posSideHTML(c) {
   const p = S.pos, cu = S.customers.find(x => x.id === p.cust);
-  return sbox('CUSTOMER DETAILS', 'bg-slate-100 text-slate-600', `<label class="${LBL}">Name</label><select class="${IN} mb-2" onchange="A.posSet('cust',this.value)"><option value="">CASH (Walk-in)</option>${S.customers.map(x => `<option value="${x.id}" ${p.cust === x.id ? 'selected' : ''}>${esc(x.name)} ${esc(x.phone)}</option>`).join('')}</select>
-    <label class="${LBL}">Phone</label><div class="${IN} bg-slate-50 text-slate-500 mb-2">${cu?.phone ? esc(cu.phone) : 'Phone number (optional)'}</div><button class="${BG} w-full text-xs" onclick="A.custForm(true)">+ New customer <kbd>F7</kbd></button>`) +
-  sbox('PAYMENTS / RECEIPTS', 'bg-emerald-100 text-emerald-800', `<div class="text-xs font-semibold text-slate-600 mb-1">How is the customer paying?</div><div class="grid grid-cols-3 gap-2 mb-3">${[['Cash', '💵', 'Cash', 'F1'], ['UPI', '📱', 'UPI', 'F3'], ['Card', '💳', 'Card', 'F2'], ['Due', '📒', 'Due (বাকি)', 'F4'], ['Split', '➗', 'Split', '']].map(([m, ic, l, k]) => `<button class="rounded-xl border-2 py-2 text-center leading-tight ${p.payMode === m ? 'border-indigo-600 bg-indigo-50 text-indigo-700 font-bold shadow-sm' : 'border-slate-200 bg-white hover:border-indigo-300'}" onclick="A.posSet('payMode','${m}')"><div class="text-xl">${ic}</div><div class="text-xs">${l}</div>${k ? `<div class="text-[9px] opacity-50">${k}</div>` : ''}</button>`).join('')}</div>${p.payMode === 'Due' && !p.cust ? '<div class="text-xs text-red-600 mb-2">Select a customer above so the due (বাকি) amount is recorded against them.</div>' : ''}
-    ${p.payMode === 'Split' ? `<div class="grid grid-cols-3 gap-2 mb-2">${['cash', 'upi', 'card'].map(k => `<div><label class="${LBL}">${k.toUpperCase()}</label><input type="number" min="0" class="${IN}" value="${p.pay[k] || ''}" oninput="A.posPay('${k}',this.value)"></div>`).join('')}</div>` : ''}
-    <button class="${BGR} w-full !py-1.5 text-xs mb-2" onclick="A.posPaid()">✔ Mark as fully paid</button>
-    <div id="posDue">${posDueHTML(c)}</div>
-    <div class="text-[11px] text-slate-500 mb-1">Quick received amount:</div><div class="flex flex-wrap gap-1">${[50, 100, 200, 500, 2000].map(n => `<button class="sz" onclick="A.posGiven(${n})">₹${n}</button>`).join('')}<button class="sz" onclick="A.posGiven('exact')">Exact</button></div>`) +
-  sbox('EXTRA CHARGES &amp; DISCOUNT', 'bg-amber-100 text-amber-800', `<label class="${LBL}">Invoice Discount <kbd>F6</kbd></label><div class="flex mb-2"><input id="posBD" type="number" min="0" class="${IN} rounded-r-none" value="${p.billDisc || ''}" oninput="A.posBD(this.value)"><select class="border rounded-r-lg px-2 text-sm" onchange="A.posSet('discType',this.value)"><option ${p.discType === '₹' ? 'selected' : ''}>₹</option><option ${p.discType === '%' ? 'selected' : ''}>%</option></select></div>
-    <div class="flex flex-wrap gap-1 mb-3 text-xs">${[['5', '%'], ['10', '%'], ['15', '%'], ['20', '%'], ['50', '₹'], ['100', '₹']].map(([v, t]) => `<button class="sz" onclick="A.posQD('${v}','${t}')">${t === '₹' ? '₹' + v : v + '%'}</button>`).join('')}<button class="sz" onclick="A.posQD('0','₹')">✕ none</button></div>
-    <label class="${LBL}">Exchange / Return credit ₹</label><input id="posEx" type="number" min="0" class="${IN} mb-3" value="${p.exch || ''}" oninput="A.posNum('exch',this.value)" placeholder="0">
-    <label class="${LBL}">Extra Charges (packing, alteration, delivery…)</label>${(p.charges || []).map((x, i) => `<div class="flex items-center gap-2 text-sm mb-1"><span class="flex-1 truncate">${esc(x.name)}</span><b>${money(x.amt)}</b><button class="text-red-500" onclick="A.posChargeRm(${i})">✕</button></div>`).join('')}<div class="flex gap-1 mb-3"><input id="ch_n" class="${IN}" placeholder="Charge name" autocomplete="off"><input id="ch_a" type="number" min="0" class="${IN} !w-20" placeholder="₹"><button class="${BG} !px-2" onclick="A.posChargeAdd()">+</button></div>
-    <div id="posTot" class="border-t pt-2">${posTotHTML(c)}</div>`);
+  const pay = (k, ic, l, f) => `<div class="flex items-center gap-1.5"><label class="w-[112px] text-xs font-bold text-slate-700 whitespace-nowrap">${ic} ${l} <kbd>${f}</kbd></label><input id="pay_${k}" type="number" min="0" class="${IN} !py-1.5" placeholder="0" value="${p.pay[k] || ''}" oninput="A.posPay('${k}',this.value)"><button class="sz !px-2 whitespace-nowrap" title="Put the remaining amount here" onclick="A.posFill('${k}')">Rest</button></div>`;
+  return sbox('CUSTOMER DETAILS', 'bg-slate-200 text-slate-700', `<select class="${IN} !py-1.5 mb-1.5" onchange="A.posSet('cust',this.value)"><option value="">CASH (Walk-in)</option>${S.customers.map(x => `<option value="${x.id}" ${p.cust === x.id ? 'selected' : ''}>${esc(x.name)} ${esc(x.phone)}</option>`).join('')}</select><div class="flex items-center gap-2"><div class="flex-1 text-xs text-slate-500 truncate">📞 ${cu?.phone ? esc(cu.phone) : 'Phone (optional)'}</div><button class="${BG} !py-1 !px-2 text-xs" onclick="A.custForm(true)">+ New <kbd>F7</kbd></button></div>`) +
+  sbox('PAYMENT  (Cash + PhonePe + Card)', 'bg-emerald-200 text-emerald-900', `<div class="space-y-1.5">${pay('cash', '💵', 'Cash', 'F1')}${pay('upi', '📱', 'PhonePe', 'F3')}${pay('card', '💳', 'Card', 'F2')}</div><div id="posPaySum" class="mt-2">${posPaySumHTML(c)}</div>`) +
+  sbox('EXTRA CHARGES &amp; DISCOUNT', 'bg-amber-200 text-amber-900', `<div class="flex gap-1.5 mb-1.5"><div class="flex-1"><label class="text-[10px] font-semibold text-slate-600">Invoice Discount <kbd>F6</kbd></label><div class="flex"><input id="posBD" type="number" min="0" class="${IN} !py-1.5 rounded-r-none" value="${p.billDisc || ''}" oninput="A.posBD(this.value)"><select class="border rounded-r-lg px-1 text-sm" onchange="A.posSet('discType',this.value)"><option ${p.discType === '₹' ? 'selected' : ''}>₹</option><option ${p.discType === '%' ? 'selected' : ''}>%</option></select></div></div><div class="w-24"><label class="text-[10px] font-semibold text-slate-600">Exchange ₹</label><input id="posEx" type="number" min="0" class="${IN} !py-1.5" value="${p.exch || ''}" oninput="A.posNum('exch',this.value)" placeholder="0"></div></div>
+    <div class="flex flex-wrap gap-1 mb-1.5 text-xs">${[['5', '%'], ['10', '%'], ['15', '%'], ['20', '%'], ['50', '₹'], ['100', '₹']].map(([v, t]) => `<button class="sz" onclick="A.posQD('${v}','${t}')">${t === '₹' ? '₹' + v : v + '%'}</button>`).join('')}<button class="sz" onclick="A.posQD('0','₹')">✕</button></div>
+    ${(p.charges || []).map((x, i) => `<div class="flex items-center gap-2 text-xs mb-1"><span class="flex-1 truncate">${esc(x.name)}</span><b>${money(x.amt)}</b><button class="text-red-500" onclick="A.posChargeRm(${i})">✕</button></div>`).join('')}<div class="flex gap-1"><input id="ch_n" class="${IN} !py-1.5" placeholder="Extra charge (packing…)" autocomplete="off"><input id="ch_a" type="number" min="0" class="${IN} !py-1.5 !w-16" placeholder="₹"><button class="${BG} !px-2" onclick="A.posChargeAdd()">+</button></div>`);
 }
+
 const profBarHTML = c => `<span class="${c.profit < 0 ? 'text-red-600' : 'text-emerald-700'}">${c.pbase > 0 || c.profit ? money(c.profit) + (c.pbase > 0 ? ' (' + (c.profit / c.pbase * 100).toFixed(1) + '%)' : '') : '—'}</span>`;
+const barCell = (l, id, v, cls = '') => `<div class="text-center px-3 border-r-2 border-slate-200 last:border-0"><div class="text-[10px] uppercase tracking-wider text-slate-500">${l}</div><div id="${id}" class="text-base md:text-xl font-extrabold ${cls}">${v}</div></div>`;
 function posBarHTML(c) {
-  const p = S.pos;
-  return `${profitOn() ? `<div class="mb-2 rounded-lg bg-amber-50 border border-amber-300 px-3 py-1.5 text-sm flex flex-wrap justify-between gap-2"><span>✂️ Total profit margin of the cart${c.pMissing ? ` <span class="text-xs text-slate-500">(${c.pMissing} item(s) without cost not counted)</span>` : ''}</span><b id="posBarProf">${profBarHTML(c)}</b></div>` : ''}
-  <div class="flex flex-wrap items-center gap-x-4 gap-y-2"><button class="${BG} !px-3 !py-2 text-lg ${p.showProfit ? '!bg-amber-200' : ''}" title="Show / hide profit margin (click again to hide)" onclick="A.posProfit()">✂️</button>
-    <div class="flex items-center gap-2 text-sm"><span class="text-slate-600">Received:</span><input id="posGiven" type="number" min="0" class="${IN} !w-28" value="${p.tendered || ''}" placeholder="₹ 0" oninput="A.posNum('tendered',this.value)"></div>
-    <div class="text-sm"><span class="text-slate-600">Change:</span> <b id="posChg">${posChgHTML(c)}</b></div>
-    <div class="ml-auto flex flex-wrap items-center gap-3"><div class="rounded-xl bg-emerald-600 text-white px-5 py-1.5 text-center leading-tight shadow"><div class="text-[10px] uppercase tracking-widest opacity-90">You Save</div><div id="posBarSave" class="text-2xl md:text-3xl font-extrabold">${money(c.saved)}</div></div>
-      <div class="text-center leading-tight"><div class="text-[10px] uppercase tracking-widest text-slate-500">Total</div><div id="posBarTot" class="text-2xl md:text-3xl font-extrabold text-indigo-700">${money(c.total)}</div></div>
-      <button class="${BP} !px-5 !py-3" ${can('canCreateBill') && c.lines.length ? '' : 'disabled style="opacity:.5"'} onclick="A.posCheckout()">👁 Save &amp; Preview <kbd>F9</kbd></button><button class="${BG} !px-5 !py-3" onclick="A.posClear()">Cancel</button></div></div>`;
+  const p = S.pos, ok = can('canCreateBill') && c.lines.length;
+  return `${profitOn() ? `<div class="mb-2 rounded-lg bg-amber-50 border border-amber-300 px-3 py-1 text-sm flex flex-wrap justify-between gap-2"><span>✂️ Total profit margin of the cart${c.pMissing ? ` <span class="text-xs text-slate-500">(${c.pMissing} item(s) without cost not counted)</span>` : ''}</span><b id="posBarProf">${profBarHTML(c)}</b></div>` : ''}
+  <div class="flex flex-wrap items-center gap-2"><button class="${BG} !px-3 !py-2 text-lg ${p.showProfit ? '!bg-amber-200' : ''}" title="Show / hide profit margin (click again to hide)" onclick="A.posProfit()">✂️</button>
+    <div class="flex items-center">${barCell('Total Quantity', 'posBarQty', c.qty + (c.free ? ' + ' + c.free + ' free' : ''))}${barCell('Total MRP', 'posBarMrp', money(c.mrpTotal))}${barCell('Total Discount', 'posBarDisc', money(c.saved), 'text-emerald-700')}${barCell('Final Price', 'posBarTot', money(c.total), 'text-indigo-700 !text-2xl md:!text-3xl')}</div>
+    <div class="rounded-xl bg-emerald-600 text-white px-4 py-1 text-center leading-tight shadow"><div class="text-[10px] uppercase tracking-widest opacity-90">You Save</div><div id="posBarSave" class="text-xl md:text-2xl font-extrabold">${money(c.saved)}</div></div>
+    <div class="ml-auto flex gap-2"><button class="${BP} !px-5 !py-2.5" ${ok ? '' : 'disabled style="opacity:.5"'} onclick="A.posCheckout()">👁 Save &amp; Preview <kbd>F9</kbd></button><button class="${BG} !px-5 !py-2.5" onclick="A.posClear()">Cancel</button></div></div>`;
 }
 
 /* ---- Hold / Draft bills (kept per store in this browser's localStorage) ---- */
@@ -1094,7 +1092,7 @@ A.heldLoad = id => {
   LS.set(heldKey(), l.slice(0, 50));
   let cut = false;
   const cart = (h.cart || []).map(x => { const st = keepStock(x); if (st <= 0) { cut = true; return null; } if (x.qty > st) { x.qty = st; cut = true; } if (x.qty + num(x.free) > st) { x.free = Math.max(0, st - x.qty); cut = true; } return x; }).filter(Boolean);
-  Object.assign(S.pos, { cart, cust: h.cust || '', billDisc: h.billDisc || 0, discType: h.discType || '₹', payMode: h.payMode || 'Cash', pay: h.pay || { cash: 0, upi: 0, card: 0 }, exch: h.exch || 0, tendered: h.tendered || 0, charges: h.charges || [] });
+  Object.assign(S.pos, { cart, cust: h.cust || '', billDisc: h.billDisc || 0, discType: h.discType || '₹', payMode: 'Multi', pay: h.pay || { cash: 0, upi: 0, card: 0 }, exch: h.exch || 0, tendered: h.tendered || 0, charges: h.charges || [] });
   closeModal(); posRender();
   toast(cut ? 'Held bill loaded — some quantities were reduced to current stock' : 'Held bill loaded', cut ? 'info' : 'ok');
 };
@@ -1103,7 +1101,7 @@ A.heldLoad = id => {
 const LAST = {};                                    // the bill just saved (so the preview never waits for the Firestore snapshot)
 const getSale = id => S.sales.find(x => x.id === id) || (LAST.sale && LAST.sale.id === id ? LAST.sale : null);
 const lineAmt = l => Math.max(0, num(l.price) * l.qty - num(l.disc));
-const billTot = s => { const qty = sum(s.lines, l => l.qty), mrp = sum(s.lines, l => (num(l.mrp) || num(l.price)) * l.qty); return { qty, mrp, saved: Math.max(0, mrp - (num(s.subtotal) - num(s.billDisc))) }; };
+const billTot = s => { const qty = sum(s.lines, l => l.qty), mrp = sum(s.lines, l => (num(l.mrp) || num(l.price)) * l.qty); return { qty, free: sum(s.lines, l => num(l.free)), mrp, saved: Math.max(0, mrp - (num(s.subtotal) - num(s.billDisc))) }; };
 const billWaText = (s, link) => {
   const T = billTot(s), st = S.settings, method = s.payMode || '';
   return [`🧾 *${st.storeName}*`, st.phone ? 'Ph: ' + st.phone : null, 'Bill No: ' + s.no, 'Date: ' + fdt(s.ts), s.customerName && s.customerName !== 'Walk-in' ? 'Customer: ' + s.customerName : null, '', 'Items:',
@@ -1150,13 +1148,14 @@ A.posCheckout = () => run(async () => {
   if ($('#modal')) return;
   const c = posCalc(), p = S.pos; if (!c.lines.length) throw new Error('Cart is empty');
   c.lines.forEach(l => { if (num(l.it.sizeStock?.[l.size]) < l.qty + num(l.free)) throw new Error(`${l.name} (${lineLbl(l, l.it.id ? l.it : null)}) stock is insufficient`); });
-  if (p.payMode === 'Split' && num(p.pay.cash) + num(p.pay.upi) + num(p.pay.card) > c.total) throw new Error('Split payments exceed total');
+  if (p.payMode === 'Multi' && c.change > num(p.pay.cash)) throw new Error('Extra money can only be returned from the cash received — reduce the PhonePe / Card amount');
   const cust = S.customers.find(x => x.id === p.cust);
   if (c.pay.due > 0 && !cust) throw new Error('Select a saved customer for due (বাকি) bills');
   const t = today(), n = S.sales.filter(s => s.date === t).length + 1;
   const lines = c.lines.map(l => ({ itemId: l.itemId, name: l.name || l.it.name, size: l.size, vlabel: lineLbl(l, l.it.id ? l.it : null), qty: l.qty, free: num(l.free), price: num(l.price), mrp: num(l.mrp), disc: l.disc, net: Math.round(l.net * c.ratio * 100) / 100, gst: num(l.it.gst), cost: costOf(l.it, l.size) }));
-  const cost = sum(lines, l => l.cost * (l.qty + num(l.free))), given = num(p.tendered), change = given > 0 && c.pay.cash > 0 ? Math.max(0, given - c.pay.cash) : 0;
-  const sale = { no: 'INV' + t.replace(/-/g, '').slice(2) + '-' + String(n).padStart(3, '0'), date: t, ts: Date.now(), customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || '', customerPin: cust?.pin || '', lines, subtotal: c.sub, billDisc: c.bd, exchAdj: c.exch, charges: (p.charges || []).map(x => ({ name: x.name, amt: num(x.amt) })), extra: c.ex, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, payMode: p.payMode, tendered: given, change, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: 'pos', by: S.user.name };
+  const cost = sum(lines, l => l.cost * (l.qty + num(l.free))), multi = p.payMode === 'Multi', given = multi ? c.paid : num(p.tendered), change = multi ? c.change : (given > 0 && c.pay.cash > 0 ? Math.max(0, given - c.pay.cash) : 0);
+  const usedPm = ['cash', 'upi', 'card'].filter(k => num(p.pay[k]) > 0), pmLabel = multi ? (usedPm.length > 1 ? 'Split' : usedPm.length ? { cash: 'Cash', upi: 'UPI', card: 'Card' }[usedPm[0]] : 'Due') : p.payMode;
+  const sale = { no: 'INV' + t.replace(/-/g, '').slice(2) + '-' + String(n).padStart(3, '0'), date: t, ts: Date.now(), customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || '', customerPin: cust?.pin || '', lines, subtotal: c.sub, billDisc: c.bd, exchAdj: c.exch, charges: (p.charges || []).map(x => ({ name: x.name, amt: num(x.amt) })), extra: c.ex, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, payMode: pmLabel, tendered: given, change, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: 'pos', by: S.user.name };
   const b = writeBatch(db), sref = doc(scol('sales'));
   b.set(sref, sale);
   c.lines.forEach(l => stockOp(b, l.it, l.size, -(l.qty + num(l.free))));
@@ -1173,38 +1172,41 @@ A.posCheckout = () => run(async () => {
 function billQR(s) {
   try {
     if (typeof qrcode === 'undefined') return null;
-    const st = S.settings, amt = num(s.total), upi = String(st.upiId || '').trim();
+    const st = S.settings, due = num(s.payments?.due), amt = due > 0 ? due : num(s.total), upi = String(st.upiId || '').trim();
     const text = upi ? `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(st.storeName || '')}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + s.no)}` : `${st.storeName}\nBill: ${s.no}\nAmount: Rs. ${amt.toFixed(2)}`;
     const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = '';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
-    return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`, label: upi ? 'Scan to pay ' + money(amt) + ' (UPI)' : 'Scan to see bill amount ' + money(amt) };
+    return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`, label: upi ? (due > 0 ? 'Scan to pay due ' : 'Scan to pay ') + money(amt) + ' (UPI)' : 'Scan to see bill amount ' + money(amt) };
   } catch (e) { console.error(e); return null; }
 }
 const qrBlock = (s, th) => { const q = billQR(s); return q ? `<div style="text-align:center;margin:6px 0"><div style="width:${th ? 100 : 120}px;margin:0 auto">${q.svg}</div><div style="font-size:${th ? 10 : 12}px">${esc(q.label)}</div></div>` : ''; };
 function invoiceHTML(s, fmt) {
-  const p = normPaper(fmt), th = p === '58' || p === '80', cls = p === '58' ? 'inv-t58' : p === '80' ? 'inv-thermal' : p === 'a5' ? 'inv-a5' : 'inv-a4', st = S.settings, V = VIEW, sz = th ? 22 : 30, T = billTot(s);
-  const img = l => { if (!V.img) return ''; const src = l.photo || itemOf(l)?.photo; return src ? `<img src="${esc(src)}" style="width:${sz}px;height:${sz}px;object-fit:cover;vertical-align:middle;margin-right:3px">` : ''; };
-  const net = l => Math.max(0, num(l.price) * l.qty - num(l.disc)), lbl = l => esc(lineLbl(l, itemOf(l)));
-  let head, rows;
-  if (th) {
-    head = `<tr><th>Item</th><th class="c">Qty</th>${V.sell ? '<th class="r">Rate</th>' : ''}<th class="r">Amt</th></tr>`;
-    rows = s.lines.map(l => { const sub = [V.mrp && num(l.mrp) ? 'MRP ' + num(l.mrp) : '', V.disc && num(l.disc) ? 'disc −' + money(l.disc) : ''].filter(Boolean).join(' • ');
-      return `<tr><td>${img(l)}${esc(l.name)} (${lbl(l)})${sub ? '<br><small>' + sub + '</small>' : ''}</td><td class="c">${l.qty}${num(l.free) ? '<br><small>+' + l.free + ' free</small>' : ''}</td>${V.sell ? `<td class="r">${num(l.price)}</td>` : ''}<td class="r">${net(l).toFixed(2)}</td></tr>`; }).join('');
-  } else {
-    head = `<tr><th>Item</th><th class="c">Qty</th>${V.mrp ? '<th class="r">MRP</th>' : ''}${V.sell ? '<th class="r">Rate</th>' : ''}${V.disc ? '<th class="r">Disc</th>' : ''}<th class="r">Amount</th></tr>`;
-    rows = s.lines.map(l => `<tr><td>${img(l)}${esc(l.name)}<br><small>${lbl(l)}</small></td><td class="c">${l.qty}${num(l.free) ? '<br><small>+' + l.free + ' free</small>' : ''}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? num(l.mrp).toFixed(2) : '-'}</td>` : ''}${V.sell ? `<td class="r">${num(l.price).toFixed(2)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? num(l.disc).toFixed(2) : '-'}</td>` : ''}<td class="r">${net(l).toFixed(2)}</td></tr>`).join('');
-  }
-  const paid = ['cash', 'upi', 'card'].filter(k => num(s.payments?.[k])).map(k => k.toUpperCase() + ' ' + money(s.payments[k])).join(', ') || '-';
-  const method = s.payMode ? ({ Cash: 'Cash', Card: 'Card (Credit/Debit)', UPI: 'UPI / Online', Due: 'Due (বাকি)', Split: 'Split' }[s.payMode] || s.payMode) : '';
-  return `<div class="inv ${cls}"><div class="c"><b style="font-size:${th ? 14 : 20}px">${esc(st.storeName)}</b>${PS.header ? '<br>' + esc(PS.header) : ''}${st.tagline ? '<br>' + esc(st.tagline) : ''}${st.address ? '<br>' + esc(st.address) : ''}${st.phone ? '<br>Ph: ' + esc(st.phone) : ''}${st.gstin ? '<br>GSTIN: ' + esc(st.gstin) : ''}</div><hr>
-  <div>Bill: <b>${esc(s.no)}</b><br>Date: ${fdt(s.ts)}<br>Customer: ${esc(s.customerName)} ${esc(s.customerPhone)}${s.customerPin ? '<br>PIN: ' + esc(s.customerPin) : ''}</div><hr>
-  <table><thead>${head}</thead><tbody>${rows}</tbody></table><hr>
-  <table><tr><td>Total Quantity</td><td class="r">${T.qty} pcs</td></tr><tr><td>Total MRP</td><td class="r">${money(T.mrp)}</td></tr><tr><td>Subtotal</td><td class="r">${money(s.subtotal)}</td></tr>${num(s.billDisc) ? `<tr><td>Discount</td><td class="r">− ${money(s.billDisc)}</td></tr>` : ''}${num(s.exchAdj) ? `<tr><td>Exchange / Return adj.</td><td class="r">− ${money(s.exchAdj)}</td></tr>` : ''}${num(s.delivery) ? `<tr><td>Delivery</td><td class="r">${money(s.delivery)}</td></tr>` : ''}${(s.charges || []).map(x => `<tr><td>${esc(x.name)}</td><td class="r">${money(x.amt)}</td></tr>`).join('')}${T.saved > 0 ? `<tr><td><b>Total Discount / Saved</b></td><td class="r"><b>${money(T.saved)}</b></td></tr>` : ''}<tr><td colspan="2" style="font-size:${th ? 14 : 16}px"><b>FINAL PRICE</b> <b style="float:right">${money(s.total)}</b></td></tr>
-  <tr><td>GST included</td><td class="r">${money(s.tax)}</td></tr></table><hr>
-  ${T.saved > 0 ? `<div style="border:2px solid #000;padding:3px 2px;text-align:center;font-size:${th ? 15 : 18}px;margin:4px 0"><b>🎉 YOU SAVED ${money(T.saved)}</b></div>` : ''}${qrBlock(s, th)}
-  <div>${method ? 'Payment: <b>' + esc(method) + '</b><br>' : ''}Paid: ${paid}${num(s.payments?.due) ? '<br><b>Due (বাকি): ' + money(s.payments.due) + '</b>' : ''}${num(s.tendered) ? `<br>Cash received: ${money(s.tendered)}<br><b>Change returned: ${money(s.change)}</b>` : ''}</div><hr>
-  <div class="c">${esc(st.footer)}${st.footer && PS.footer ? '<br>' : ''}${esc(PS.footer)}</div></div>`;
+  const p = normPaper(fmt), th = p === '58' || p === '80', st = S.settings, V = VIEW, T = billTot(s);
+  const FF = '"Segoe UI","Noto Sans","Noto Sans Bengali",Arial,Helvetica,sans-serif';            // fonts that have the ₹ sign (Courier New does not → "?")
+  const W = { '58': '54mm', '80': '72mm', a5: '132mm', a4: '190mm' }[p] || '190mm', FS = { '58': 10, '80': 11.5, a5: 12, a4: 13 }[p] || 13;
+  const cls = p === '58' ? 'inv-t58' : p === '80' ? 'inv-thermal' : p === 'a5' ? 'inv-a5' : 'inv-a4';
+  const n2 = v => num(v).toFixed(2), net = l => Math.max(0, num(l.price) * l.qty - num(l.disc)), lbl = l => esc(lineLbl(l, itemOf(l))), free = l => num(l.free) ? ` +${l.free} free` : '';
+  const row = (a, b, x = '') => `<div style="display:flex;justify-content:space-between;gap:8px;${x}"><span>${a}</span><span style="text-align:right;white-space:nowrap">${b}</span></div>`;
+  const hr = `<div style="border-top:${th ? '1px dashed' : '1px solid'} #000;margin:${th ? 5 : 8}px 0"></div>`;
+  const img = l => { if (th || !V.img) return ''; const src = l.photo || itemOf(l)?.photo; return src ? `<img src="${esc(src)}" style="width:30px;height:30px;object-fit:cover;vertical-align:middle;margin-right:4px">` : ''; };
+  let items;
+  if (p === '58') items = s.lines.map((l, i) => `<div style="margin:4px 0;word-break:break-word"><div style="font-weight:700">${i + 1}. ${esc(l.name)}</div><div style="font-size:${FS - 1}px">${lbl(l)}${V.mrp && num(l.mrp) ? ' | MRP ' + n2(l.mrp) : ''}</div>${row(`${l.qty}${free(l)} x ${n2(l.price)}${V.disc && num(l.disc) ? ' - ' + n2(l.disc) : ''}`, `<b>${n2(net(l))}</b>`)}</div>`).join('');
+  else if (p === '80') items = `<table style="width:100%;table-layout:fixed;border-collapse:collapse"><colgroup><col style="width:42%"><col style="width:13%"><col style="width:20%"><col style="width:25%"></colgroup><thead><tr style="border-bottom:1px solid #000"><th>Item</th><th class="c">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${s.lines.map(l => { const sub = [V.mrp && num(l.mrp) ? 'MRP ' + n2(l.mrp) : '', V.disc && num(l.disc) ? 'Disc ' + n2(l.disc) : ''].filter(Boolean).join(' | ');
+    return `<tr><td style="word-break:break-word"><b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td><td class="r">${n2(l.price)}</td><td class="r"><b>${n2(net(l))}</b></td></tr>${sub ? `<tr><td colspan="4" style="font-size:${FS - 1.5}px;border-bottom:1px dotted #888;padding-bottom:3px">${sub}</td></tr>` : ''}`; }).join('')}</tbody></table>`;
+  else items = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="width:5%">#</th><th>Item / Description</th><th class="c">Qty</th>${V.mrp ? '<th class="r">MRP</th>' : ''}${V.sell ? '<th class="r">Rate</th>' : ''}${V.disc ? '<th class="r">Discount</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${s.lines.map((l, i) => `<tr><td>${i + 1}</td><td style="word-break:break-word">${img(l)}<b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? n2(l.mrp) : '-'}</td>` : ''}${V.sell ? `<td class="r">${n2(l.price)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? n2(l.disc) : '-'}</td>` : ''}<td class="r"><b>${n2(net(l))}</b></td></tr>`).join('')}</tbody></table>`;
+  const head = `<div style="text-align:center"><div style="font-size:${th ? FS + 3 : 22}px;font-weight:700;line-height:1.2">${esc(st.storeName)}</div>${PS.header ? `<div>${esc(PS.header)}</div>` : ''}${st.tagline ? `<div>${esc(st.tagline)}</div>` : ''}${st.address ? `<div>${esc(st.address)}</div>` : ''}${st.phone ? `<div>Ph: ${esc(st.phone)}</div>` : ''}${st.gstin ? `<div>GSTIN: ${esc(st.gstin)}</div>` : ''}</div>`;
+  const cust = `${esc(s.customerName || 'Walk-in')}${s.customerPhone ? ' (' + esc(s.customerPhone) + ')' : ''}`;
+  const info = th ? `<div>Bill No: <b>${esc(s.no)}</b></div><div>Date: ${fdt(s.ts)}</div><div style="word-break:break-word">Customer: ${cust}</div>${s.customerPin ? `<div>PIN: ${esc(s.customerPin)}</div>` : ''}`
+    : `<div style="display:flex;justify-content:space-between;gap:12px"><div>Bill No: <b>${esc(s.no)}</b><br>Date &amp; Time: ${fdt(s.ts)}</div><div style="text-align:right">Customer: <b>${cust}</b>${s.customerPin ? '<br>PIN: ' + esc(s.customerPin) : ''}</div></div>`;
+  const pay = s.payments || {}, chg = num(s.change), paidTot = num(pay.cash) + num(pay.upi) + num(pay.card), due = num(pay.due);
+  const summary = [row('Total Quantity', `${T.qty} pcs${T.free ? ' + ' + T.free + ' free' : ''}`), row('Total MRP', money(T.mrp)), num(s.billDisc) ? row('Invoice Discount', '- ' + money(s.billDisc)) : '', num(s.exchAdj) ? row('Exchange / Return adj.', '- ' + money(s.exchAdj)) : '', num(s.delivery) ? row('Delivery', money(s.delivery)) : '', ...(s.charges || []).map(x => row(esc(x.name), money(x.amt))), row('Total Discount', money(T.saved), 'font-weight:700')].join('');
+  const final = `<div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid #000;border-bottom:2px solid #000;padding:4px 0;margin:6px 0;font-size:${th ? FS + 3 : 18}px;font-weight:800"><span>FINAL PRICE</span><span>${money(s.total)}</span></div>${num(s.tax) ? row('GST included', money(s.tax), `font-size:${FS - 1}px`) : ''}`;
+  const payBlock = [num(pay.cash) ? row('Cash', money(pay.cash)) : '', num(pay.upi) ? row('PhonePe / UPI', money(pay.upi)) : '', num(pay.card) ? row('Card', money(pay.card)) : '', chg > 0 ? row('Amount Received', money(paidTot + chg)) + row('Change Returned', money(chg)) : '', row('Total Paid', money(paidTot), 'font-weight:700'), row('Due / Balance', money(due), due > 0 ? 'font-weight:800' : '')].join('');
+  const saved = T.saved > 0 ? `<div style="border:2px solid #000;padding:3px 2px;text-align:center;font-size:${th ? FS + 2 : 16}px;margin:6px 0;font-weight:800">YOU SAVED ${money(T.saved)}</div>` : '';
+  const foot = `<div style="text-align:center;font-size:${FS - 1}px">${esc(st.footer)}${st.footer && PS.footer ? '<br>' : ''}${esc(PS.footer)}<div style="margin-top:4px;font-weight:700">Thank you! Visit again.</div></div>`;
+  return `<div class="inv ${cls}" style="width:${W};font:${FS}px/1.4 ${FF};color:#000">${head}${hr}${info}${hr}${items}${hr}${summary}${final}${hr}${payBlock}${saved}${qrBlock(s, th)}${hr}${foot}</div>`;
 }
+
 A.printSale = (id, fmt) => { const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize(); printHTML(invoiceHTML(s, f), f); };
 const IPV = {};
 A.invPreview = (id, fmt, fresh) => {
@@ -1447,86 +1449,117 @@ A.supLedger = sid => {
 };
 
 /* ---------- Purchase Entry page ---------- */
-const PE = { supplier: '', billNo: '', date: '', lines: [], paid: 0, mode: 'Cash', note: '' };
-const peNew = () => ({ itemId: '', size: '', qty: 1, cost: 0, txt: '' });
+const PE = { supplier: '', billNo: '', date: '', lines: [], pay: { cash: 0, upi: 0, card: 0 }, note: '', q: '' };
 const peKeys = it => variantsOf(it).length ? [...variantsOf(it).map(v => v.id), ...SIZES.filter(s => num(it.sizeStock?.[s]) > 0)] : SIZES;
 const peDefKey = it => variantsOf(it).length ? variantsOf(it)[0].id : (SIZES.find(s => num(it.sizeStock?.[s]) > 0) || 'M');
-const peTotal = () => sum(PE.lines, l => l.itemId ? l.qty * l.cost : 0);
-function peDatalist() {
-  return S.items.map(i => `<option value="${esc(i.sku)} — ${esc(i.name)}${i.color ? ' ' + esc(i.color) : ''}"></option>` + variantsOf(i).map(v => `<option value="${esc(v.barcode)} — ${esc(i.name)} (${esc(v.label)})"></option>`).join('')).join('');
+const purCash = p => p.payments ? num(p.payments.cash) : (p.payMode === 'Cash' ? num(p.paid) : 0);
+function peCalc() {
+  const L = PE.lines.filter(l => l.itemId), total = sum(L, l => l.qty * l.cost), paid = num(PE.pay.cash) + num(PE.pay.upi) + num(PE.pay.card);
+  return { qty: sum(L, l => l.qty), mrp: sum(L, l => l.qty * l.mrp), sale: sum(L, l => l.qty * l.price), total, paid, due: Math.max(0, total - paid), over: Math.max(0, paid - total) };
 }
-function peLinesHTML() {
-  return `<div class="scroll-x"><div class="min-w-[680px] space-y-2">${PE.lines.map((l, i) => {
-    const it = S.items.find(x => x.id === l.itemId);
-    return `<div class="grid grid-cols-12 gap-1 items-center"><div class="col-span-4">${it ? `<div class="flex items-center gap-2 border rounded-lg px-2 py-1.5 bg-slate-50">${thumbImg(it.photo, 'w-7 h-7')}<span class="font-semibold text-sm truncate flex-1">${esc(it.name)}</span><button class="text-xs text-slate-400" onclick="A.peClearItem(${i})">change</button></div>` : `<input list="peItems" class="${IN}" placeholder="🔍 Type name / scan barcode" value="${esc(l.txt)}" onchange="A.peItem(${i},this.value)">`}</div>
-    <div class="col-span-3">${it ? `<select class="${IN}" onchange="A.peSet(${i},'size',this.value)">${peKeys(it).map(k => `<option value="${k}" ${l.size === k ? 'selected' : ''}>${esc(vLabel(it, k))} (stock ${num(it.sizeStock?.[k])})</option>`).join('')}</select>` : '<div class="text-xs text-slate-400 px-2">select product first</div>'}</div>
-    <input type="number" min="1" class="${IN} col-span-1 !px-1" value="${l.qty}" oninput="A.peSet(${i},'qty',this.value)" title="Quantity"><input type="number" min="0" class="${IN} col-span-2" placeholder="cost ₹" value="${l.cost || ''}" oninput="A.peSet(${i},'cost',this.value)" title="Cost per piece">
-    <div id="pl_${i}" class="col-span-1 text-right text-sm font-semibold">${money(l.qty * l.cost)}</div><button class="text-red-500 col-span-1" onclick="A.peRm(${i})">✕</button></div>`;
-  }).join('')}</div></div>`;
+function pePaySumHTML(c) {
+  return `<div class="grid grid-cols-3 gap-1 text-center"><div class="rounded-lg bg-emerald-50 border border-emerald-200 py-1"><div class="text-[10px] text-slate-500">Final Price</div><b class="text-emerald-800">${money(c.total)}</b></div><div class="rounded-lg bg-sky-50 border border-sky-200 py-1"><div class="text-[10px] text-slate-500">Total Paid</div><b class="text-sky-700">${money(c.paid)}</b></div><div class="rounded-lg py-1 border ${c.due > 0 ? 'bg-red-50 border-red-300' : 'bg-emerald-50 border-emerald-200'}"><div class="text-[10px] text-slate-500">Due / Remaining</div><b class="${c.due > 0 ? 'text-red-600' : 'text-emerald-700'}">${money(c.due)}</b></div></div>${c.over > 0 ? `<div class="mt-1.5 rounded-lg bg-red-600 text-white text-center text-xs py-1">Paid is ${money(c.over)} more than the bill — reduce a payment amount</div>` : ''}${c.due > 0 && c.total > 0 ? '<div class="text-[11px] text-slate-500 mt-1">The remaining amount is added to the supplier due (মহাজন বাকি).</div>' : ''}`;
 }
-function peTotHTML() { const t = peTotal(), paid = Math.min(t, num(PE.paid)); return `<div class="flex flex-wrap justify-between gap-2 text-sm"><span>Bill total: <b class="text-lg">${money(t)}</b></span><span>Paid now: <b>${money(paid)}</b></span><span class="${t - paid > 0 ? 'text-red-600' : 'text-emerald-600'} font-semibold">Added to supplier due: ${money(t - paid)}</span></div>`; }
-function peTotRefresh() { PE.lines.forEach((l, i) => { const e = $('#pl_' + i); if (e) e.textContent = money(l.itemId ? l.qty * l.cost : 0); }); const e = $('#peTot'); if (e) e.innerHTML = peTotHTML(); }
+function peBarHTML(c) {
+  const ok = c.qty > 0;
+  return `<div class="flex flex-wrap items-center gap-2"><div class="flex items-center">${barCell('Total Quantity', 'peBarQty', c.qty)}${barCell('Total MRP', 'peBarMrp', money(c.mrp))}${barCell('Total Sale Value', 'peBarSale', money(c.sale), 'text-sky-700')}${barCell('Final Price (Purchase)', 'peBarTot', money(c.total), 'text-emerald-700 !text-2xl md:!text-3xl')}</div>
+    <div class="ml-auto flex flex-wrap gap-2"><button class="${BG} !px-4 !py-2.5" onclick="A.peBcNow()">🏷 Barcode Print</button><button class="${BP} !px-5 !py-2.5" ${ok ? '' : 'disabled style="opacity:.5"'} onclick="A.peSave()">✔ Save Purchase &amp; Update Stock</button><button class="${BG} !px-5 !py-2.5" onclick="A.peReset()">Cancel</button></div></div>`;
+}
+function peResHTML() {
+  const q = PE.q.trim().toLowerCase(); if (!q) return '';
+  const l = S.items.filter(i => itemHay(i).includes(q)).slice(0, 8);
+  return l.map(i => `<div class="border rounded-lg p-2 text-sm bg-white"><div class="font-semibold truncate">${esc(i.name)} <span class="text-xs text-slate-400">${esc(i.color)}</span></div><div class="flex flex-wrap gap-1 mt-1">${variantsOf(i).length ? variantsOf(i).map(v => `<button class="sz" onclick="A.peAddKey('${i.id}','${v.id}')">＋ ${esc(v.label)} · ${esc(v.barcode)}</button>`).join('') : `<button class="sz" onclick="A.peAddKey('${i.id}','')">＋ Add ${esc(i.sku)}</button>`}</div></div>`).join('') || '<div class="text-xs text-slate-400 p-1">No product found — use “+ New Product”</div>';
+}
+function peGridRefresh() { const g = $('#peGrid'); if (!g) return; g.innerHTML = peResHTML(); g.classList.toggle('hidden', !PE.q.trim()); }
+function peTblHTML() {
+  const inp = (i, k, v, w) => `<input type="number" min="0" step="any" value="${v || ''}" oninput="A.peSet(${i},'${k}',this.value)" class="border rounded ${w} px-1 py-0.5">`;
+  const rows = PE.lines.map((l, i) => { const it = S.items.find(x => x.id === l.itemId); if (!it) return '';
+    return `<tr><td class="text-slate-500">${i + 1}</td><td>${thumbImg(it.photo, 'w-9 h-9')}</td>
+    <td class="min-w-[140px]"><div class="font-semibold">${esc(it.name)}</div><div class="text-[10px] text-slate-500">Current stock: ${num(it.sizeStock?.[l.size])}${it.color ? ' • ' + esc(it.color) : ''}</div></td>
+    <td><select class="border rounded px-1 py-0.5 text-xs" onchange="A.peSet(${i},'size',this.value)">${peKeys(it).map(k => `<option value="${k}" ${l.size === k ? 'selected' : ''}>${esc(vLabel(it, k))}</option>`).join('')}</select></td>
+    <td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.peQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" oninput="A.peSet(${i},'qty',this.value)" class="border rounded w-14 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.peQty(${i},1)">+</button></td>
+    <td>${inp(i, 'mrp', l.mrp, 'w-20')}</td><td>${inp(i, 'price', l.price, 'w-20')}</td><td>${inp(i, 'cost', l.cost, 'w-20')}</td>
+    <td class="text-right font-bold whitespace-nowrap" id="pt_${i}">${money(l.qty * l.cost)}</td><td><button class="text-red-500" title="Remove" onclick="A.peRm(${i})">🗑</button></td></tr>`; }).join('');
+  return `<div class="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200"><table class="tbl text-xs"><thead><tr><th>S.No.</th><th>Image</th><th>Item / Description</th><th>Variant</th><th>Qty</th><th>MRP</th><th>Sale Price (Rate)</th><th>Purchase Price</th><th class="text-right">Total (₹)</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="10" class="text-center text-slate-400 py-12"><div class="text-4xl mb-1">📥</div>Scan a barcode or search a product above, then press Enter or “Add”</td></tr>'}</tbody></table></div>`;
+}
+function peSideHTML(c) {
+  const pay = (k, ic, l) => `<div class="flex items-center gap-1.5"><label class="w-[100px] text-xs font-bold text-slate-700 whitespace-nowrap">${ic} ${l}</label><input id="pep_${k}" type="number" min="0" class="${IN} !py-1.5" placeholder="0" value="${PE.pay[k] || ''}" oninput="A.pePay('${k}',this.value)"><button class="sz !px-2" title="Put the remaining amount here" onclick="A.peFill('${k}')">Rest</button></div>`;
+  return sbox('SUPPLIER (মহাজন)', 'bg-teal-200 text-teal-900', `<select class="${IN} !py-1.5 mb-1.5" onchange="A.peF('supplier',this.value)"><option value="">— Select supplier —</option>${[...S.suppliers].sort((a, b) => a.name.localeCompare(b.name)).map(s => `<option value="${s.id}" ${PE.supplier === s.id ? 'selected' : ''}>${esc(s.name)}${num(s.balance) ? ' (due ' + money(s.balance) + ')' : ''}</option>`).join('')}</select>
+    <div class="grid grid-cols-2 gap-1.5"><div><label class="text-[10px] font-semibold text-slate-600">Supplier bill no.</label><input class="${IN} !py-1.5" value="${esc(PE.billNo)}" oninput="A.peF('billNo',this.value)"></div><div><label class="text-[10px] font-semibold text-slate-600">Purchase date</label><input type="date" class="${IN} !py-1.5" value="${esc(PE.date)}" onchange="A.peF('date',this.value)"></div></div>`) +
+  sbox('PAYMENT TO SUPPLIER', 'bg-emerald-200 text-emerald-900', `<div class="space-y-1.5">${pay('cash', '💵', 'Cash')}${pay('upi', '📱', 'PhonePe')}${pay('card', '💳', 'Card')}</div><div id="pePaySum" class="mt-2">${pePaySumHTML(c)}</div>`) +
+  sbox('NOTE', 'bg-amber-200 text-amber-900', `<input class="${IN} !py-1.5" placeholder="Optional note" value="${esc(PE.note)}" oninput="A.peF('note',this.value)">`);
+}
 PAGES.purchase = () => {
-  if (!PE.lines.length) PE.lines.push(peNew()); if (!PE.date) PE.date = today();
-  const cost = can('canViewCostPrice'), recent = [...S.purchases].sort((a, b) => b.ts - a.ts).slice(0, 15);
-  const html = title('📥 Purchase Entry (পারচেজ এন্ট্রি)', `<button class="${BG}" onclick="A.supForm()">+ New Supplier</button>${can('canCreateEditStock') ? `<button class="${BG}" onclick="A.quickAdd('pur')">+ New Product</button>` : ''}<button class="${BG}" onclick="A.bcOpen([])">🏷 Barcode Print</button>`) +
-    `<datalist id="peItems">${peDatalist()}</datalist>` +
-    card(`<div class="grid md:grid-cols-3 gap-3 mb-4"><div><label class="${LBL}">Supplier (মহাজন) *</label><select class="${IN}" onchange="A.peF('supplier',this.value)"><option value="">— Select supplier —</option>${[...S.suppliers].sort((a, b) => a.name.localeCompare(b.name)).map(s => `<option value="${s.id}" ${PE.supplier === s.id ? 'selected' : ''}>${esc(s.name)}${num(s.balance) ? ' (due ' + money(s.balance) + ')' : ''}</option>`).join('')}</select></div>
-    <div><label class="${LBL}">Supplier bill / invoice no.</label><input class="${IN}" value="${esc(PE.billNo)}" oninput="A.peF('billNo',this.value)"></div><div><label class="${LBL}">Purchase date</label><input type="date" class="${IN}" value="${esc(PE.date)}" onchange="A.peF('date',this.value)"></div></div>
-    <div class="grid grid-cols-12 gap-1 text-[11px] font-semibold text-slate-500 mb-1"><div class="col-span-4">Product / scan barcode</div><div class="col-span-3">Size / Variant</div><div class="col-span-1">Qty</div><div class="col-span-2">Cost ₹ / pc</div><div class="col-span-1 text-right">Amount</div></div>
-    <div id="peLines">${peLinesHTML()}</div><button class="${BG} mt-2" onclick="A.peAdd()">+ Add line</button>
-    <div class="grid md:grid-cols-3 gap-3 mt-4"><div><label class="${LBL}">Paid now ₹</label><input type="number" min="0" class="${IN}" value="${PE.paid || ''}" oninput="A.peF('paid',this.value,1)"></div><div><label class="${LBL}">Payment mode</label><select class="${IN}" onchange="A.peF('mode',this.value)">${['Cash', 'UPI', 'Card'].map(m => `<option ${PE.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div><div><label class="${LBL}">Note</label><input class="${IN}" value="${esc(PE.note)}" oninput="A.peF('note',this.value)"></div></div>
-    <div id="peTot" class="border-t mt-4 pt-3">${peTotHTML()}</div>
-    <div class="flex justify-end gap-2 mt-3"><button class="${BG}" onclick="A.peReset()">Reset</button><button class="${BP} px-6" onclick="A.peSave()">✔ Save Purchase &amp; Update Stock</button></div>
-    <p class="text-xs text-slate-500 mt-2">Saving increases stock in Inventory, adds the unpaid part to the supplier's due (মহাজন), and records the paid part in the Cashbook / Expenses purchases list.</p>`, 'mb-4') +
-    card(`<div class="font-semibold mb-2">Recent purchases</div><div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Supplier</th><th>Bill no</th><th>Items</th><th>Total</th><th>Paid</th><th>Due</th><th></th></tr></thead><tbody>${recent.map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.supplierName)}</td><td>${esc(p.billNo)}</td><td class="text-xs">${cost ? p.lines.map(l => `${esc(l.name)} ${esc(lineLbl(l, itemOf(l)))}×${l.qty}`).join(', ') : sum(p.lines, l => l.qty) + ' pcs'}</td><td>${money(p.total)}</td><td>${money(p.paid)} <span class="text-xs text-slate-400">${esc(p.payMode)}</span></td><td class="${num(p.total) - num(p.paid) > 0 ? 'text-red-600' : ''}">${money(num(p.total) - num(p.paid))}</td><td><button class="${BG}" title="Print barcode labels" onclick="A.peBcOf('${p.id}')">🏷</button></td></tr>`).join('') || '<tr><td colspan="8" class="text-center py-6 text-slate-400">No purchases yet</td></tr>'}</tbody></table></div>`);
-  return { html };
+  if (!PE.date) PE.date = today(); const c = peCalc(), hb = 'rounded-lg bg-white/20 hover:bg-white/35 px-3 py-1';
+  const html = `<div class="fs-page border-4 border-emerald-400 rounded-2xl bg-gradient-to-br from-emerald-50 via-teal-50 to-sky-50 shadow-lg p-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white px-3 py-1.5"><div class="flex items-center gap-2"><button class="${hb} text-sm" onclick="A.menu()">☰ Menu</button><h2 class="text-lg font-bold">📥 Purchase Entry (পারচেজ)</h2></div>
+      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.supForm()">+ New Supplier</button>${can('canCreateEditStock') ? `<button class="${hb}" onclick="A.quickAdd('pur')">+ New Product</button>` : ''}<button class="${hb}" onclick="A.peRecent()">📜 Recent Purchases</button></div></div>
+    <div class="fs-body flex flex-col gap-2"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-2 lg:gap-0">
+      <div class="flex flex-col min-h-0 bg-white rounded-xl border-2 border-emerald-300 lg:rounded-r-none lg:border-r-[5px] lg:border-r-emerald-500 relative">
+        <div class="bg-gradient-to-r from-emerald-100 to-teal-100 text-emerald-800 text-center text-[11px] font-bold tracking-widest py-1 rounded-t-lg">PRODUCTS PURCHASED</div>
+        <div class="p-2 flex gap-2 items-center"><div class="relative flex-1"><input id="peQ" class="${IN}" placeholder="Scan barcode or search product name, then press Enter" value="${esc(PE.q)}" autocomplete="off" oninput="A.peQ(this.value)" onkeydown="if(event.key==='Enter')A.peScan()"><div id="peGrid" class="${PE.q.trim() ? '' : 'hidden'} absolute z-30 left-0 right-0 top-full mt-1 bg-slate-50 border rounded-xl shadow-xl p-2 space-y-1.5 max-h-[55vh] overflow-y-auto">${peResHTML()}</div></div><button class="${BP} !px-5" onclick="A.peScan()">＋ Add</button></div>
+        <div id="peTbl" class="px-2 pb-2 flex-1 min-h-0 flex flex-col">${peTblHTML()}</div>
+      </div>
+      <div id="peSide" class="min-h-0 overflow-y-auto lg:pl-3 space-y-2">${peSideHTML(c)}</div></div>
+    <div id="peBar" class="shrink-0 bg-white border-[3px] border-emerald-500 rounded-xl shadow-lg px-3 py-2">${peBarHTML(c)}</div></div></div>`;
+  return { html, after: () => { const q = $('#peQ'); if (q && !$('#modal')) q.focus(); } };
 };
-A.peF = (k, v, live) => { PE[k] = k === 'paid' ? Math.max(0, num(v)) : v; if (live) peTotRefresh(); };
-A.peSup = v => { PE.supplier = v; };
-A.peAdd = () => { PE.lines.push(peNew()); $('#peLines').innerHTML = peLinesHTML(); };
-A.peRm = i => { PE.lines.splice(i, 1); if (!PE.lines.length) PE.lines.push(peNew()); $('#peLines').innerHTML = peLinesHTML(); peTotRefresh(); };
-A.peClearItem = i => { PE.lines[i] = peNew(); $('#peLines').innerHTML = peLinesHTML(); peTotRefresh(); };
-A.peReset = () => { Object.assign(PE, { billNo: '', date: today(), lines: [peNew()], paid: 0, mode: 'Cash', note: '' }); renderPage(); };
-function peFill(i, it, key) {
-  const l = PE.lines[i]; l.itemId = it.id; l.size = key || peDefKey(it); l.txt = '';
-  if (can('canViewCostPrice')) l.cost = costOf(it, l.size);
-  $('#peLines').innerHTML = peLinesHTML(); peTotRefresh();
+function peRender() { const t = $('#peTbl'); if (!t) return; t.innerHTML = peTblHTML(); peLive(); }
+function peLive() {
+  const c = peCalc(); PE.lines.forEach((l, i) => { const e = $('#pt_' + i); if (e) e.textContent = money(l.qty * l.cost); });
+  [['#peBarQty', c.qty], ['#peBarMrp', money(c.mrp)], ['#peBarSale', money(c.sale)], ['#peBarTot', money(c.total)], ['#pePaySum', pePaySumHTML(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
+  const bar = $('#peBar'); if (bar) { const b = bar.querySelector('button[onclick="A.peSave()"]'); if (b) { b.disabled = !c.qty; b.style.opacity = c.qty ? '' : '.5'; } }
 }
-function peAddItem(id) { const it = S.items.find(x => x.id === id); if (!it) return; let i = PE.lines.findIndex(l => !l.itemId); if (i < 0) { PE.lines.push(peNew()); i = PE.lines.length - 1; } if ($('#peLines')) peFill(i, it, ''); else { const l = PE.lines[i]; l.itemId = it.id; l.size = peDefKey(it); } }
-A.peItem = (i, txt) => {
-  const t = String(txt || '').trim(); if (!t) return;
-  const code = t.split(' — ')[0].trim().toLowerCase(); let it = null, key = '';
-  for (const x of S.items) { if ((x.sku || '').toLowerCase() === code) { it = x; break; } const v = variantsOf(x).find(v => (v.barcode || '').toLowerCase() === code); if (v) { it = x; key = v.id; break; } }
-  if (!it) { const m = S.items.filter(x => itemHay(x).includes(t.toLowerCase())); if (m.length === 1) it = m[0]; else return toast(m.length ? 'Several products match — pick one from the suggestions' : 'Product not found — use "+ New Product"', 'err'); }
-  peFill(i, it, key);
+A.peF = (k, v) => { PE[k] = v; };
+A.peQ = v => { PE.q = v; peGridRefresh(); };
+A.pePay = (k, v) => { PE.pay[k] = Math.max(0, num(v)); peLive(); };
+A.peFill = k => { const c = peCalc(), cur = num(PE.pay[k]); PE.pay[k] = Math.max(0, c.total - (c.paid - cur)); const e = $('#pep_' + k); if (e) e.value = PE.pay[k] || ''; peLive(); };
+A.peReset = () => { Object.assign(PE, { billNo: '', date: today(), lines: [], pay: { cash: 0, upi: 0, card: 0 }, note: '', q: '' }); renderPage(); };
+A.peRm = i => { PE.lines.splice(i, 1); peRender(); };
+A.peQty = (i, d) => { const l = PE.lines[i]; if (!l) return; l.qty = Math.max(1, l.qty + d); peRender(); };
+function peAddLine(it, key) {
+  key = key || peDefKey(it); const ex = PE.lines.find(l => l.itemId === it.id && l.size === key);
+  if (ex) ex.qty++; else PE.lines.push({ itemId: it.id, size: key, qty: 1, mrp: mrpOf(it, key), price: priceOf(it, key), cost: can('canViewCostPrice') ? costOf(it, key) : 0 });
+  PE.q = ''; const q = $('#peQ'); if (q) { q.value = ''; q.focus(); } peGridRefresh(); peRender();
+}
+function peAddItem(id) { const it = S.items.find(x => x.id === id); if (it) peAddLine(it, ''); }
+A.peAddKey = (id, key) => { const it = S.items.find(x => x.id === id); if (it) peAddLine(it, key); };
+A.peScan = () => {                                      // barcode scan or name + Enter / Add
+  const t = PE.q.trim(); if (!t) return; const code = t.toLowerCase(); let hit = null;
+  for (const x of S.items) { if ((x.sku || '').toLowerCase() === code) { hit = { it: x, key: '' }; break; } const v = variantsOf(x).find(v => (v.barcode || '').toLowerCase() === code); if (v) { hit = { it: x, key: v.id }; break; } }
+  if (!hit) { const m = S.items.filter(x => itemHay(x).includes(code)); if (m.length === 1) hit = { it: m[0], key: '' }; else return toast(m.length ? 'Several products match — pick one from the list' : 'Product not found — use “+ New Product”', m.length ? 'info' : 'err'); }
+  peAddLine(hit.it, hit.key);
 };
 A.peSet = (i, k, v) => {
-  const l = PE.lines[i]; if (!l) return;
-  if (k === 'size') { l.size = v; const it = S.items.find(x => x.id === l.itemId); if (it && can('canViewCostPrice')) l.cost = costOf(it, v); $('#peLines').innerHTML = peLinesHTML(); }
-  else l[k] = Math.max(0, num(v));
-  peTotRefresh();
+  const l = PE.lines[i]; if (!l) return; const it = S.items.find(x => x.id === l.itemId);
+  if (k === 'size') { l.size = v; if (it) { l.mrp = mrpOf(it, v); l.price = priceOf(it, v); if (can('canViewCostPrice')) l.cost = costOf(it, v); } peRender(); return; }
+  l[k] = k === 'qty' ? Math.max(1, Math.floor(num(v))) : Math.max(0, num(v)); peLive();
+};
+A.peRecent = () => {
+  const cost = can('canViewCostPrice'), recent = [...S.purchases].sort((a, b) => b.ts - a.ts).slice(0, 30);
+  modal('📜 Recent purchases', `<div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Supplier</th><th>Bill no</th><th>Items</th><th>Total</th><th>Paid</th><th>Due</th><th></th></tr></thead><tbody>${recent.map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.supplierName)}</td><td>${esc(p.billNo)}</td><td class="text-xs">${cost ? p.lines.map(l => `${esc(l.name)} ${esc(lineLbl(l, itemOf(l)))}×${l.qty}`).join(', ') : sum(p.lines, l => l.qty) + ' pcs'}</td><td>${money(p.total)}</td><td>${money(p.paid)} <span class="text-xs text-slate-400">${esc(p.payMode)}</span></td><td class="${num(p.total) - num(p.paid) > 0 ? 'text-red-600' : ''}">${money(num(p.total) - num(p.paid))}</td><td><button class="${BG}" title="Print barcode labels" onclick="A.closeModal();A.peBcOf('${p.id}')">🏷</button></td></tr>`).join('') || '<tr><td colspan="8" class="text-center py-6 text-slate-400">No purchases yet</td></tr>'}</tbody></table></div>`, true);
 };
 A.peSave = () => run(async () => {
   const sup = S.suppliers.find(s => s.id === PE.supplier); if (!sup) throw new Error('Select a supplier');
   const ls = PE.lines.filter(l => l.itemId && l.qty > 0); if (!ls.length) throw new Error('Add at least one product');
-  ls.forEach(l => { if (!l.size) throw new Error('Select a size / variant for every line'); });
-  const total = sum(ls, l => l.qty * l.cost), paid = Math.min(total, num(PE.paid)), b = writeBatch(db), date = PE.date || today();
-  const lines = ls.map(l => { const it = S.items.find(i => i.id === l.itemId); return { itemId: l.itemId, name: it.name, size: l.size, vlabel: vLabel(it, l.size), qty: l.qty, cost: l.cost }; });
-  b.set(doc(scol('purchases')), { supplierId: sup.id, supplierName: sup.name, billNo: PE.billNo.trim(), lines, total, paid, payMode: PE.mode, note: PE.note.trim(), date, ts: Date.now(), by: S.user.name });
-  const agg = {}; ls.forEach(l => { const k = l.itemId + '|' + l.size; agg[k] = agg[k] || { itemId: l.itemId, size: l.size, qty: 0, cost: 0 }; agg[k].qty += l.qty; if (l.cost > 0) agg[k].cost = l.cost; });
+  const c = peCalc(), P = PE.pay; if (c.paid > c.total + 0.001) throw new Error('Paid amount is more than the purchase total');
+  const used = ['cash', 'upi', 'card'].filter(k => num(P[k]) > 0), payMode = used.length > 1 ? 'Split' : used.length ? { cash: 'Cash', upi: 'UPI', card: 'Card' }[used[0]] : 'Cash';
+  const total = c.total, paid = c.paid, b = writeBatch(db), date = PE.date || today();
+  const lines = ls.map(l => { const it = S.items.find(i => i.id === l.itemId); return { itemId: l.itemId, name: it.name, size: l.size, vlabel: vLabel(it, l.size), qty: l.qty, cost: num(l.cost), mrp: num(l.mrp), price: num(l.price) }; });
+  b.set(doc(scol('purchases')), { supplierId: sup.id, supplierName: sup.name, billNo: PE.billNo.trim(), lines, total, paid, payMode, payments: { cash: num(P.cash), upi: num(P.upi), card: num(P.card) }, note: PE.note.trim(), date, ts: Date.now(), by: S.user.name });
+  const agg = {}; ls.forEach(l => { const k = l.itemId + '|' + l.size; agg[k] = agg[k] || { itemId: l.itemId, size: l.size, qty: 0, cost: 0, mrp: 0, price: 0 }; agg[k].qty += l.qty; if (l.cost > 0) agg[k].cost = l.cost; if (l.mrp > 0) agg[k].mrp = l.mrp; if (l.price > 0) agg[k].price = l.price; });
   const byItem = {};
-  Object.values(agg).forEach(a => { const it = S.items.find(i => i.id === a.itemId); stockOp(b, it, a.size, a.qty); if (a.cost > 0) (byItem[a.itemId] = byItem[a.itemId] || []).push(a); });
-  Object.entries(byItem).forEach(([iid, arr]) => {                  // purchase cost becomes the item / variant cost price
+  Object.values(agg).forEach(a => { const it = S.items.find(i => i.id === a.itemId); stockOp(b, it, a.size, a.qty); (byItem[a.itemId] = byItem[a.itemId] || []).push(a); });
+  Object.entries(byItem).forEach(([iid, arr]) => {                  // edited purchase / MRP / sale price become the item (or variant) prices
     const it = S.items.find(i => i.id === iid), upd = {}; let vs = null;
-    arr.forEach(a => { if (vOf(it, a.size)) { vs = vs || variantsOf(it).map(v => ({ ...v })); vs.find(v => v.id === a.size).cost = a.cost; } else upd.cost = a.cost; });
-    if (vs) upd.variants = vs; b.update(sdoc('items', iid), upd);
+    arr.forEach(a => { if (vOf(it, a.size)) { vs = vs || variantsOf(it).map(v => ({ ...v })); const v = vs.find(v => v.id === a.size); if (a.cost > 0) v.cost = a.cost; if (a.mrp > 0) v.mrp = a.mrp; if (a.price > 0) v.price = a.price; } else { if (a.cost > 0) upd.cost = a.cost; if (a.mrp > 0) upd.mrp = a.mrp; if (a.price > 0) upd.price = a.price; } });
+    if (vs) upd.variants = vs; if (Object.keys(upd).length) b.update(sdoc('items', iid), upd);
   });
   b.update(sdoc('suppliers', sup.id), { balance: increment(total - paid) });
   await b.commit();
-  const rows = purRows(lines); Object.assign(PE, { billNo: '', lines: [peNew()], paid: 0, note: '' });
-  modal('✅ Purchase saved', `<div class="text-center space-y-3"><div class="text-2xl font-bold text-indigo-700">${money(total)}</div><div class="text-sm text-slate-600">Stock updated • Supplier due +${money(total - paid)}</div><div class="flex flex-wrap gap-2 justify-center"><button class="${BP}" onclick="A.closeModal();A.bcOpen(A.peRows)">🏷 Print Barcode Labels</button><button class="${BG}" onclick="A.closeModal()">Done</button></div></div>`);
-  A.peRows = rows; if (S.page === 'purchase') setTimeout(renderPage, 50);
+  A.peRows = purRows(lines); Object.assign(PE, { billNo: '', lines: [], pay: { cash: 0, upi: 0, card: 0 }, note: '', q: '' });
+  modal('✅ Purchase saved', `<div class="text-center space-y-3"><div class="text-2xl font-bold text-emerald-700">${money(total)}</div><div class="text-sm text-slate-600">Stock updated • Supplier due +${money(total - paid)}</div><div class="flex flex-wrap gap-2 justify-center"><button class="${BP}" onclick="A.closeModal();A.pbcOpen(A.peRows)">🏷 Print Barcode Labels</button><button class="${BG}" onclick="A.closeModal()">Done</button></div></div>`);
+  if (S.page === 'purchase') setTimeout(renderPage, 50);
 });
 function purRows(lines) {
   const m = {};
@@ -1534,7 +1567,40 @@ function purRows(lines) {
   return Object.values(m);
 }
 A.peRows = [];
-A.peBcOf = id => { const p = S.purchases.find(x => x.id === id); if (p) A.bcOpen(purRows(p.lines)); };
+A.peBcNow = () => { const rows = purRows(PE.lines.filter(l => l.itemId && l.qty > 0)); if (!rows.length) return toast('Add the purchased products first', 'err'); A.pbcOpen(rows); };
+A.peBcOf = id => { const p = S.purchases.find(x => x.id === id); if (p) A.pbcOpen(purRows(p.lines)); };
+
+/* ---------- barcode print dialog: only the purchased products, ± copies, on/off, template → live preview → Print ---------- */
+const PB = { rows: [] };
+function pbRowsHTML() {
+  if (!PB.rows.length) return '<div class="text-sm text-slate-400 p-3">No products.</div>';
+  return `<table class="tbl text-xs"><thead><tr><th>Print</th><th>Product</th><th>Barcode</th><th>Copies</th></tr></thead><tbody>${PB.rows.map((r, i) => { const d = bcData(r); if (!d) return '';
+    return `<tr class="${r.on ? '' : 'opacity-50'}"><td><input type="checkbox" ${r.on ? 'checked' : ''} onchange="A.pbOn(${i},this.checked)"></td><td><div class="font-semibold">${esc(d.name)}</div><div class="text-[10px] text-slate-500">${esc(d.variant)} ${money(d.price)}</div></td><td class="font-mono">${esc(d.code)}</td><td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.pbQty(${i},-1)">−</button> <input type="number" min="0" max="500" value="${r.copies}" class="border rounded w-14 text-center py-0.5" oninput="A.pbSet(${i},this.value)"> <button class="${BG} !px-2 !py-0" onclick="A.pbQty(${i},1)">+</button></td></tr>`; }).join('')}</tbody></table>`;
+}
+function pbCtlHTML() {
+  const B = bcState(), inp = `${IN} !py-1.5`, F = B.fields, nf = (k, l, v) => `<div><label class="${LBL}">${l}</label><input type="number" min="0" step="0.5" class="${inp}" value="${v}" oninput="A.pbT('${k}',this.value)"></div>`;
+  return `<div class="grid grid-cols-2 gap-2"><div><label class="${LBL}">Print Mode</label><select class="${inp}" onchange="A.pbT('mode',this.value,1)"><option value="die" ${B.mode === 'die' ? 'selected' : ''}>Die-Cut Sticker (roll)</option><option value="a4" ${B.mode === 'a4' ? 'selected' : ''}>A4 Sticker Sheet</option></select></div>
+    <div><label class="${LBL}">Barcode Template / Size</label><select class="${inp}" onchange="A.pbT('size',this.value,1)">${Object.entries(BC_SIZES).map(([k, s]) => `<option value="${k}" ${B.size === k ? 'selected' : ''}>${s.label}</option>`).join('')}</select></div>
+    ${B.size === 'custom' ? `${nf('cw', 'Width (mm)', B.cw)}${nf('ch', 'Height (mm)', B.ch)}` : ''}
+    ${B.mode === 'die' ? `<div class="col-span-2"><label class="${LBL}">Stickers per row</label><div class="flex flex-wrap gap-1">${[1, 2, 3].map(n => `<button class="sz ${num(B.cols) === n ? 'sel' : ''}" onclick="A.pbT('cols',${n},1)">${n}-Up</button>`).join('')}</div></div>` : `${nf('a4cols', 'Columns', B.a4cols)}${nf('skip', 'Skip first N stickers', B.skip)}`}</div>
+    <div class="mt-2 grid grid-cols-3 gap-x-2 gap-y-0.5 text-xs">${BC_FIELDS.map(([k, l]) => `<label class="flex items-center gap-1"><input type="checkbox" ${F[k] ? 'checked' : ''} onchange="A.bcField('${k}',this.checked)"> ${l}</label>`).join('')}</div>`;
+}
+function pbSync() { bcState().lines = PB.rows.filter(r => r.on && r.copies > 0).map(r => ({ itemId: r.itemId, vkey: r.vkey, size: r.size, copies: r.copies })); bcRefresh(); }
+A.pbcOpen = rows => {
+  if (!featOn('barcode')) return upgradeNotice('barcode');
+  if (!rows || !rows.length) return toast('No products to print', 'err');
+  PB.rows = rows.map(r => ({ itemId: r.itemId, vkey: r.vkey || '', size: r.size || '', copies: Math.max(1, r.copies || 1), on: true }));
+  modal('🏷 Print barcodes — purchased products', `<div class="grid md:grid-cols-5 gap-3"><div class="md:col-span-2 space-y-3"><div id="pbRows" class="max-h-[34vh] overflow-auto border rounded-lg">${pbRowsHTML()}</div><div id="pbCtl">${pbCtlHTML()}</div></div>
+    <div class="md:col-span-3"><div class="flex flex-wrap items-center justify-between gap-2 mb-1"><div class="font-semibold text-sm">👁 Live preview <span class="text-xs font-normal text-slate-500">(changes when you pick a template)</span></div><div id="bcInfo" class="text-xs text-slate-500 text-right"></div></div><div id="bcPrev" class="bg-slate-200 rounded-lg p-3 overflow-auto max-h-[52vh]"></div>
+    <div class="flex flex-wrap justify-end gap-2 mt-2"><button class="${BG}" onclick="A.bcSaveDefault()">💾 Save template as default</button><button class="${BG}" onclick="A.closeModal()">Close</button><button class="${BP} px-6" onclick="A.pbPrint()">🖨 Print</button></div></div></div>`, true);
+  setTimeout(pbSync, 60);
+};
+const pbRowsRefresh = () => { const e = $('#pbRows'); if (e) e.innerHTML = pbRowsHTML(); };
+A.pbOn = (i, v) => { PB.rows[i].on = !!v; pbRowsRefresh(); pbSync(); };
+A.pbQty = (i, d) => { PB.rows[i].copies = Math.max(0, Math.min(500, PB.rows[i].copies + d)); pbRowsRefresh(); pbSync(); };
+A.pbSet = (i, v) => { PB.rows[i].copies = Math.max(0, Math.min(500, Math.floor(num(v)))); pbSync(); };
+A.pbT = (k, v, re) => { A.bcSet(k, v, false); if (re) { const e = $('#pbCtl'); if (e) e.innerHTML = pbCtlHTML(); } pbSync(); };
+A.pbPrint = () => { pbSync(); A.bcPrint(); };
 
 /* ===================== 15. CUSTOMER DUE ===================== */
 PAGES.due = () => {
@@ -1563,7 +1629,7 @@ A.custHist = id => {
 /* ===================== 16. EXPENSES & CASHBOOK ===================== */
 const cashDay = d => ({
   inn: sum(S.sales.filter(s => s.date === d), s => s.payments?.cash) + sum(S.duePays.filter(p => p.date === d && p.mode === 'Cash'), p => p.amount),
-  out: sum(S.expenses.filter(e => e.date === d && e.mode === 'Cash'), e => e.amount) + sum(S.supPays.filter(p => p.date === d && p.mode === 'Cash'), p => p.amount) + sum(S.purchases.filter(p => p.date === d && p.payMode === 'Cash'), p => p.paid) + sum(S.returns.filter(r => r.date === d && r.mode === 'Cash'), r => r.refund)
+  out: sum(S.expenses.filter(e => e.date === d && e.mode === 'Cash'), e => e.amount) + sum(S.supPays.filter(p => p.date === d && p.mode === 'Cash'), p => p.amount) + sum(S.purchases.filter(p => p.date === d), purCash) + sum(S.returns.filter(r => r.date === d && r.mode === 'Cash'), r => r.refund)
 });
 function openingCash(d, depth = 0) { if (S.cash[d] !== undefined) return num(S.cash[d].opening); if (depth > 45) return 0; const p = addDays(d, -1), c = cashDay(p); return openingCash(p, depth + 1) + c.inn - c.out; }
 PAGES.expenses = () => {
@@ -1574,7 +1640,7 @@ PAGES.expenses = () => {
       card(`<div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Supplier</th><th>Bill no</th><th>Total</th><th>Paid</th><th>Mode</th><th>Due</th></tr></thead><tbody>${l.map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.supplierName)}</td><td>${esc(p.billNo)}</td><td class="font-semibold">${money(p.total)}</td><td>${money(p.paid)}</td><td>${esc(p.payMode)}</td><td class="${num(p.total) - num(p.paid) > 0 ? 'text-red-600' : ''}">${money(num(p.total) - num(p.paid))}</td></tr>`).join('') || '<tr><td colspan="7" class="text-center py-6 text-slate-400">No purchases</td></tr>'}</tbody></table></div>`) };
   }
   if (S.expTab === 'cash') {
-    const d = S.cashDate, c = cashDay(d), op = openingCash(d), s = S.sales.filter(x => x.date === d), cashExp = sum(S.expenses.filter(e => e.date === d && e.mode === 'Cash'), e => e.amount), cashPur = sum(S.purchases.filter(p => p.date === d && p.payMode === 'Cash'), p => p.paid);
+    const d = S.cashDate, c = cashDay(d), op = openingCash(d), s = S.sales.filter(x => x.date === d), cashExp = sum(S.expenses.filter(e => e.date === d && e.mode === 'Cash'), e => e.amount), cashPur = sum(S.purchases.filter(p => p.date === d), purCash);
     return {
       html: title('Daily Cashbook') + tabs + card(`<div class="flex flex-wrap gap-2 items-end mb-4"><div><label class="${LBL}">Date</label><input type="date" class="${IN}" value="${d}" onchange="A.cashDate(this.value)"></div>${can('canManageExpenses') ? `<button class="${BG}" onclick="A.openingForm()">Set Opening Cash</button>` : ''}</div>
     <div class="grid grid-cols-2 md:grid-cols-3 gap-3">${stat('Opening Cash', money(op))}${stat('Cash Sales', money(sum(s, x => x.payments?.cash)), 'text-emerald-600')}${stat('Due Collected (cash)', money(sum(S.duePays.filter(p => p.date === d && p.mode === 'Cash'), p => p.amount)), 'text-emerald-600')}
