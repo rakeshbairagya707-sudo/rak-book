@@ -1,13 +1,19 @@
 {
-  "background_color": "#ffffff",
-  "dir": "ltr",
-  "display": "standalone",
-  "name": "RAK-Book Accounting",
-  "orientation": "any",
-  "scope": "/rak-book/",
+  "name": "RAK-Book",
   "short_name": "RAK-Book",
+  "description": "RAK-Book Accounting and Garment Store ERP Application",
   "start_url": "/rak-book/",
+  "scope": "/rak-book/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
   "theme_color": "#4f46e5",
   "id": "rak-book",
-  "icons": []
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
 }
