@@ -4,9 +4,10 @@
   "display": "standalone",
   "name": "RAK-Book Accounting",
   "orientation": "any",
-  "scope": "/",
+  "scope": "/rak-book/",
   "short_name": "RAK-Book",
-  "start_url": "/",
+  "start_url": "/rak-book/",
   "theme_color": "#4f46e5",
-  "id": "RAK-Book"
+  "id": "rak-book",
+  "icons": []
 }
