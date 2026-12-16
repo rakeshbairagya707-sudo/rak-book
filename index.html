@@ -9,6 +9,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
   html,body{background:#f1f5f9;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali","Noto Sans",sans-serif;-webkit-tap-highlight-color:transparent}
   .spinner{width:44px;height:44px;border:5px solid #c7d2fe;border-top-color:#4f46e5;border-radius:50%;animation:spin .8s linear infinite}
@@ -62,10 +63,28 @@
   #printArea .bc-page:last-child,#printArea .bc-row:last-child{page-break-after:auto;break-after:auto}
   .lbl{display:inline-block;width:50mm;padding:2mm;margin:1mm;border:1px dotted #999;text-align:center;font:10px Arial;page-break-inside:avoid;vertical-align:top}
   .lbl svg{max-width:100%}
+  /* thermal receipt: fixed-width text, identical on screen and on paper */
+  .rcpt{font-family:"Courier New",Consolas,"Liberation Mono",monospace;font-weight:600;line-height:1.3;color:#000;text-align:left;letter-spacing:0}
+  .rcpt>div{white-space:pre}
+  .rcpt .b{font-weight:800}
+  .rcpt-80{width:42ch;font-size:2.75mm}
+  .rcpt-58{width:32ch;font-size:2.4mm}
+  .rcpt .qr{width:26mm;margin:2mm auto}
+  .rcpt .qr svg{display:block;width:100%;height:auto}
+  /* barcode label: product name may use two lines */
+  .bcl>.bcl-2{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+  .bcl>div{flex-shrink:0}
+  /* image zoom */
+  #zoom{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
+  #zoom img{width:96vw;height:92vh;object-fit:contain}
+  #zoom button{position:absolute;top:8px;right:16px;color:#fff;font-size:40px;line-height:1}
   @media print{
     html,body{background:#fff!important}
     body>*:not(#printArea){display:none!important}
     #printArea{display:block!important}
+    html,body{margin:0!important;padding:0!important}
+    #printArea .rcpt{margin:0;padding:1mm 0 6mm 1mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    #printArea .rcpt>div{break-inside:avoid}
   }
 </style>
 </head>
@@ -74,6 +93,6 @@
   <div id="toasts" class="fixed top-3 right-3 z-[100] space-y-2 max-w-[90vw]"></div>
   <div id="loader" class="hidden fixed inset-0 z-[90] bg-white/60 flex items-center justify-center"><div class="spinner"></div></div>
   <div id="printArea"></div>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=2"></script>
 </body>
 </html>
