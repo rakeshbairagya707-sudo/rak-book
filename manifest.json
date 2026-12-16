@@ -1,0 +1,14 @@
+{
+  "background_color": "#ffffff",
+  "dir": "ltr",
+  "display": "standalone",
+  "name": "RAK-Book Accounting",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "RAK-Book",
+  "start_url": "/",
+  "theme_color": "#4f46e5",
+  "categories": [
+    "business"
+  ]
+}
