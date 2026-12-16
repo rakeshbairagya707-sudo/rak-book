@@ -34,6 +34,9 @@
   @media (min-width:1024px){.fs-page{height:calc(100vh - 16px);overflow:hidden}.fs-body{flex:1 1 0;min-height:0}}
   .tbl thead th{position:sticky;top:0;z-index:1}
 
+  .fs-page{min-width:0}@media (min-width:1024px){.fs-page{height:calc(100vh - 56px)}}
+  @media (max-width:640px){input,select,textarea{font-size:16px!important}#content .tbl{display:block;overflow-x:auto}}
+
   /* ---------- Printing ---------- */
   #printArea{display:none}
   .inv-thermal{width:72mm;font:11px/1.35 "Courier New",monospace;color:#000}
@@ -93,6 +96,6 @@
   <div id="toasts" class="fixed top-3 right-3 z-[100] space-y-2 max-w-[90vw]"></div>
   <div id="loader" class="hidden fixed inset-0 z-[90] bg-white/60 flex items-center justify-center"><div class="spinner"></div></div>
   <div id="printArea"></div>
-  <script type="module" src="./app.js?v=2"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

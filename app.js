@@ -400,7 +400,7 @@ function renderShell() {
       <header class="md:hidden sticky top-0 z-30 bg-slate-800 text-white flex items-center justify-between px-3 py-3">
         <button onclick="A.menu()" class="text-2xl">☰</button><div class="font-bold truncate px-2">${esc(shellName())}</div><span id="bdgM" class="hidden bg-red-500 text-xs rounded-full px-2 py-0.5"></span>
       </header>
-      <main id="content" class="p-3 md:p-6"></main>
+      ${topBar()}<main id="content" class="p-3 md:p-6"></main>
     </div></div>`;
   renderPage(); updateBadges();
 }
@@ -447,7 +447,7 @@ PAGES.dashboard = () => {
   const html = title('Dashboard') + linksCard() + `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
     ${stat("Today's Sales", money(netSales(t)), 'text-indigo-700', ts.length + ' bills')}
     ${can('canViewProfit') ? stat("Today's Profit", money(dayProfit(t) - exp), 'text-emerald-600', 'after expenses ' + money(exp)) : ''}
-    ${can('canViewExpenses') ? stat('💰 Cash in Hand', money(closingCash(t)), 'text-indigo-700', 'today') : ''}
+    ${can('canViewExpenses') ? stat('💰 Cash in Hand', money(closingCash(t)), 'text-indigo-700', '<button class="underline" onclick="A.cashCalc()">হিসাব দেখুন</button>') : ''}
     ${stat('Cash Received', money(sum(ts, s => s.payments?.cash)))}
     ${stat('UPI / Card', money(sum(ts, s => num(s.payments?.upi) + num(s.payments?.card))))}
     ${stat('Pending Online Orders', S.orders.filter(o => o.status === 'Pending').length, 'text-amber-600')}
@@ -718,10 +718,10 @@ const BC_SIZES = {
   custom: { w: 0, h: 0, ups: 1, label: 'Custom Size (Width mm x Height mm)' }
 };
 function bcState() {
-  if (!S.bc) { const d = PS; S.bc = { lines: [], q: '', mode: d.bcMode, size: d.bcSize, cw: d.bcCw, ch: d.bcCh, cols: d.bcCols, gapH: d.bcGapH, gapV: d.bcGapV, mT: d.bcMT, mL: d.bcML, a4cols: d.bcA4Cols, skip: 0, fields: { ...d.bcFields } }; }
+  if (!S.bc) { const d = PS; S.bc = { lines: [], q: '', mode: d.bcMode, size: d.bcSize, cw: d.bcCw, ch: d.bcCh, cols: d.bcCols, gapH: d.bcGapH, gapV: d.bcGapV, mT: d.bcMT, mL: d.bcML, a4cols: d.bcA4Cols, skip: 0, fields: { ...d.bcFields, ...d.sizeFields?.[d.bcSize] } }; }
   return S.bc;
 }
-function bcApplyDefaults() { if (!S.bc) return; const d = PS; Object.assign(S.bc, { mode: d.bcMode, size: d.bcSize, fields: { ...d.bcFields } }); }
+function bcApplyDefaults() { if (!S.bc) return; const d = PS; Object.assign(S.bc, { mode: d.bcMode, size: d.bcSize, fields: { ...d.bcFields, ...d.sizeFields?.[d.bcSize] } }); }
 const bcDims = () => { const B = bcState(); if (B.size === 'custom') return { w: Math.max(10, num(B.cw)), h: Math.max(8, num(B.ch)) }; const s = BC_SIZES[B.size] || BC_SIZES['50x25']; return { w: s.w, h: s.h }; };
 function bcGeo() {
   const B = bcState(), { w, h } = bcDims(), gh = num(B.gapH), gv = num(B.gapV);
@@ -749,10 +749,10 @@ const bcTune = k => ({ x: 0, y: 0, s: 100, ...(PS.bcTune?.[bcState().size]?.[k] 
 function bcLabelHTML(d, w, h, cls = '') {
   const F = bcState().fields, narrow = w < 30, fs = Math.max(6, Math.min(15, Math.round(Math.min(h * 0.3, w * 0.45))));
   const move = t => `transform:translate(${num(t.x)}mm,${num(t.y)}mm)`;
-  const txt = (k, klass, html) => { const t = bcTune(k); return `<div class="${klass}" style="font-size:${r2(fs * num(t.s) / 100)}px;${move(t)}">${html}</div>`; };
+  const txt = (k, klass, html) => { const t = bcTune(k); return `<div data-k="${k}" class="${klass}" style="font-size:${r2(fs * num(t.s) / 100)}px;${move(t)}">${html}</div>`; };
   const code = bcTune('code');
   const price = [F.mrp ? 'MRP ' + money(d.mrp) : '', F.price ? 'SP ' + money(d.price) : ''].filter(Boolean);
-  return `<div class="bcl${cls}" style="width:${w}mm;height:${h}mm;font-size:${fs}px">${F.store ? txt('store', 'bcl-s' + (narrow && h >= 20 ? ' bcl-2' : ''), esc(S.settings.storeName)) : ''}${F.name ? txt('name', 'bcl-n' + (h >= 20 ? ' bcl-2' : ''), esc(d.name)) : ''}${F.variant && d.variant ? `<div class="bcl-v">${esc(d.variant)}</div>` : ''}<svg class="bc" data-code="${esc(d.code)}" data-num="${F.code ? 1 : 0}" style="${move(code)} scale(${num(code.s) / 100})"></svg>${price.length ? (narrow ? price.map(p => txt('price', 'bcl-p', p)).join('') : txt('price', 'bcl-p', price.join(' | '))) : ''}</div>`;
+  return `<div class="bcl${cls}" style="width:${w}mm;height:${h}mm;font-size:${fs}px">${F.store ? txt('store', 'bcl-s' + (narrow && h >= 20 ? ' bcl-2' : ''), esc(S.settings.storeName)) : ''}${F.name ? txt('name', 'bcl-n' + (h >= 20 ? ' bcl-2' : ''), esc(d.name)) : ''}${F.variant && d.variant ? `<div class="bcl-v">${esc(d.variant)}</div>` : ''}<svg data-k="code" class="bc" data-code="${esc(d.code)}" data-num="${F.code ? 1 : 0}" style="${move(code)} scale(${num(code.s) / 100})"></svg>${price.length ? (narrow ? price.map(p => txt('price', 'bcl-p', p)).join('') : txt('price', 'bcl-p', price.join(' | '))) : ''}</div>`;
 }
 function bcTuneHTML() {
   const inp = (k, f, v, min, max, step) => `<input type="number" min="${min}" max="${max}" step="${step}" value="${v}" class="border rounded w-full px-1 py-1 text-sm" oninput="A.bcTuneSet('${k}','${f}',this.value)">`;
@@ -1217,10 +1217,10 @@ function billQR(s) {
     const text = upi ? `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(st.storeName || '')}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + s.no)}` : `${st.storeName}\nBill: ${s.no}\nAmount: Rs. ${amt.toFixed(2)}`;
     const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = '';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
-    return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`, label: upi ? (due > 0 ? 'Scan to pay due ' : 'Scan to pay ') + money(amt) + ' (UPI)' : 'Scan to see bill amount ' + money(amt) };
+    return { img: `<img alt="QR" style="display:block;width:100%" src="${q.createDataURL(6, 12)}">`, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`, label: upi ? (due > 0 ? 'Scan to pay due ' : 'Scan to pay ') + money(amt) + ' (UPI)' : 'Scan to see bill amount ' + money(amt) };
   } catch (e) { console.error(e); return null; }
 }
-const qrBlock = (s, th) => { const q = billQR(s); return q ? `<div style="text-align:center;margin:6px 0"><div style="width:${th ? 100 : 120}px;margin:0 auto">${q.svg}</div><div style="font-size:${th ? 10 : 12}px">${esc(q.label)}</div></div>` : ''; };
+const qrBlock = (s, th) => { const q = billQR(s); return q ? `<div style="text-align:center;margin:6px 0"><div style="width:${th ? 100 : 120}px;margin:0 auto">${q.img}</div><div style="font-size:${th ? 10 : 12}px">${esc(q.label)}</div></div>` : ''; };
 /* Thermal receipts are plain fixed-width text: columns are made with real spaces, so they stay apart even on a
    "Generic / Text Only" printer driver, and only printer-safe characters are used (Rs. instead of the rupee sign). */
 const plain = t => String(t ?? '').replace(/₹\s*/g, 'Rs. ').replace(/[—–−]/g, '-').replace(/×/g, 'x').replace(/•/g, '|').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[\u00a0\u202f\u2009]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1237,7 +1237,7 @@ function thermalHTML(s, p) {
   const W = C === 32 ? [8, 5, 9, 10] : [14, 6, 10, 12];             // item indent, qty, rate, amount
   const cols = (a, q, r, m, cls) => { const t = a.padEnd(W[0]).slice(0, W[0]) + [[q, W[1]], [r, W[2]], [m, W[3]]].map(([v, w]) => ' ' + String(v).padStart(w - 1)).join(''); add(t, cls); };
   const n2 = v => num(v).toFixed(2), net = l => Math.max(0, num(l.price) * l.qty - num(l.disc));
-  mid(st.storeName, 'b'); [PS.header, st.tagline, st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(Boolean).forEach(x => mid(x));
+  out.push(`<div style="white-space:normal;font-weight:800;font-size:${num(PS.nameSize) || 100}%;text-align:${PS.nameAlign || 'center'}">${esc(st.storeName)}</div>`); [PS.header, st.tagline, st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(x => x && !/thank\s*you/i.test(x)).forEach(x => mid(x));
   line(); left('Bill No: ' + s.no, 'b'); left('Date: ' + rdate(s.ts)); left('Customer: ' + (s.customerName || 'Walk-in') + (s.customerPhone ? ' (' + s.customerPhone + ')' : '')); if (s.customerPin) left('PIN: ' + s.customerPin);
   line(); cols('Item', 'Qty', 'Rate', 'Amount', 'b'); line();
   s.lines.forEach((l, i) => {
@@ -1256,7 +1256,7 @@ function thermalHTML(s, p) {
   row('Total Paid', rs(paid), 'b'); row('Due / Balance', rs(due), due > 0 ? 'b' : '');
   if (T.saved > 0) { line('*'); mid('YOU SAVED ' + rs(T.saved), 'b'); line('*'); }
   const q = billQR(s);
-  if (q) { out.push(`<div class="qr">${q.svg}</div>`); mid(q.label); }
+  if (q) { out.push(`<div class="qr">${q.img}</div>`); mid(q.label); }
   line(); if (st.footer) mid(st.footer); if (PS.footer) mid(PS.footer); if (!/thank\s*you/i.test(PS.footer + st.footer)) mid('Thank you! Visit again.', 'b');
   return `<div class="inv rcpt rcpt-${p}">${out.join('')}</div>`;
 }
@@ -1275,7 +1275,7 @@ function invoiceHTML(s, fmt) {
   else if (p === '80') items = `<table style="width:100%;table-layout:fixed;border-collapse:collapse"><colgroup><col style="width:42%"><col style="width:13%"><col style="width:20%"><col style="width:25%"></colgroup><thead><tr style="border-bottom:1px solid #000"><th>Item</th><th class="c">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${s.lines.map(l => { const sub = [V.mrp && num(l.mrp) ? 'MRP ' + n2(l.mrp) : '', V.disc && num(l.disc) ? 'Disc ' + n2(l.disc) : ''].filter(Boolean).join(' | ');
     return `<tr><td style="word-break:break-word"><b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td><td class="r">${n2(l.price)}</td><td class="r"><b>${n2(net(l))}</b></td></tr>${sub ? `<tr><td colspan="4" style="font-size:${FS - 1.5}px;border-bottom:1px dotted #888;padding-bottom:3px">${sub}</td></tr>` : ''}`; }).join('')}</tbody></table>`;
   else items = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="width:5%">#</th><th>Item / Description</th><th class="c">Qty</th>${V.mrp ? '<th class="r">MRP</th>' : ''}${V.sell ? '<th class="r">Rate</th>' : ''}${V.disc ? '<th class="r">Discount</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${s.lines.map((l, i) => `<tr><td>${i + 1}</td><td style="word-break:break-word">${img(l)}<b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? n2(l.mrp) : '-'}</td>` : ''}${V.sell ? `<td class="r">${n2(l.price)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? n2(l.disc) : '-'}</td>` : ''}<td class="r"><b>${n2(net(l))}</b></td></tr>`).join('')}</tbody></table>`;
-  const head = `<div style="text-align:center"><div style="font-size:${th ? FS + 3 : 22}px;font-weight:700;line-height:1.2">${esc(st.storeName)}</div>${PS.header ? `<div>${esc(PS.header)}</div>` : ''}${st.tagline ? `<div>${esc(st.tagline)}</div>` : ''}${st.address ? `<div>${esc(st.address)}</div>` : ''}${st.phone ? `<div>Ph: ${esc(st.phone)}</div>` : ''}${st.gstin ? `<div>GSTIN: ${esc(st.gstin)}</div>` : ''}</div>`;
+  const head = `<div style="text-align:center"><div style="font-size:${(th ? FS + 3 : 22) * (num(PS.nameSize) || 100) / 100}px;text-align:${PS.nameAlign || 'center'};font-weight:700;line-height:1.2">${esc(st.storeName)}</div>${PS.header && !/thank\s*you/i.test(PS.header) ? `<div>${esc(PS.header)}</div>` : ''}${st.tagline && !/thank\s*you/i.test(st.tagline) ? `<div>${esc(st.tagline)}</div>` : ''}${st.address ? `<div>${esc(st.address)}</div>` : ''}${st.phone ? `<div>Ph: ${esc(st.phone)}</div>` : ''}${st.gstin ? `<div>GSTIN: ${esc(st.gstin)}</div>` : ''}</div>`;
   const cust = `${esc(s.customerName || 'Walk-in')}${s.customerPhone ? ' (' + esc(s.customerPhone) + ')' : ''}`;
   const info = th ? `<div>Bill No: <b>${esc(s.no)}</b></div><div>Date: ${fdt(s.ts)}</div><div style="word-break:break-word">Customer: ${cust}</div>${s.customerPin ? `<div>PIN: ${esc(s.customerPin)}</div>` : ''}`
     : `<div style="display:flex;justify-content:space-between;gap:12px"><div>Bill No: <b>${esc(s.no)}</b><br>Date &amp; Time: ${fdt(s.ts)}</div><div style="text-align:right">Customer: <b>${cust}</b>${s.customerPin ? '<br>PIN: ' + esc(s.customerPin) : ''}</div></div>`;
@@ -2490,7 +2490,7 @@ PAGES.adminset = () => {
   const P = PAYMENT;
   const html = title('⚙ Admin Settings', `<button class="${BP}" onclick="A.sysSave()">💾 Save Settings</button>`) +
     card(`<div class="font-semibold mb-1">Payment &amp; Support details <span class="text-xs font-normal text-slate-500">— shown to customers on their Renew screen (public)</span></div><div class="grid md:grid-cols-2 gap-3 mt-3">
-      <div><label class="${LBL}">Support WhatsApp number (with country code)</label><input id="sy_wa" class="${IN}" value="${esc(P.supportWhatsapp)}" placeholder="919XXXXXXXXX"></div>
+      <div><label class="${LBL}">Support WhatsApp number (with country code)</label><input id="sy_ph" class="${IN} mb-2" value="${esc(P.supportPhone || '')}" placeholder="Customer care phone"><input id="sy_wa" class="${IN}" value="${esc(P.supportWhatsapp)}" placeholder="919XXXXXXXXX"></div>
       <div><label class="${LBL}">UPI ID</label><input id="sy_upi" class="${IN}" value="${esc(P.upiId)}" placeholder="yourname@upi"></div>
       <div class="md:col-span-2"><label class="${LBL}">UPI QR image URL (optional)</label><input id="sy_qr" class="${IN}" value="${esc(P.qrImage)}"></div>
       <div class="md:col-span-2"><label class="${LBL}">Bank details (optional)</label><textarea id="sy_bank" rows="3" class="${IN}">${esc(P.bankInfo)}</textarea></div>
@@ -2501,8 +2501,8 @@ PAGES.adminset = () => {
 };
 A.sysSave = () => run(async () => {
   if (!S.isSuper) throw new Error('Super Admin only');
-  const d = { supportWhatsapp: val('sy_wa').replace(/\D/g, ''), upiId: val('sy_upi').trim(), qrImage: val('sy_qr').trim(), bankInfo: val('sy_bank').trim(), remindDays: Math.max(1, Math.floor(num(val('sy_rd'))) || 5), updatedAt: Date.now() };
-  await setDoc(doc(db, 'public_config', 'system'), d); Object.assign(PAYMENT, { supportWhatsapp: d.supportWhatsapp, upiId: d.upiId, qrImage: d.qrImage, bankInfo: d.bankInfo }); REMIND_DAYS = d.remindDays; toast('Admin settings saved');
+  const d = { supportPhone: val('sy_ph').trim(), supportWhatsapp: val('sy_wa').replace(/\D/g, ''), upiId: val('sy_upi').trim(), qrImage: val('sy_qr').trim(), bankInfo: val('sy_bank').trim(), remindDays: Math.max(1, Math.floor(num(val('sy_rd'))) || 5), updatedAt: Date.now() };
+  await setDoc(doc(db, 'public_config', 'system'), d); Object.assign(PAYMENT, { supportPhone: d.supportPhone, supportWhatsapp: d.supportWhatsapp, upiId: d.upiId, qrImage: d.qrImage, bankInfo: d.bankInfo }); REMIND_DAYS = d.remindDays; toast('Admin settings saved');
 });
 
 /* ===================== PUBLIC RECEIPT PAGE  (?store=ID&view=receipt&r=RECEIPT_ID) ===================== */
@@ -2956,5 +2956,59 @@ A.ioCommit = () => run(async () => {
 /* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
 /* public (non-secret) config: relay URL + automation switches, payment / support details */
 onSnapshot(doc(db, 'public_config', 'whatsapp'), d => { S.waPub = d.exists() ? d.data() : {}; if (!S.user && $('#lgForm') && S.loginMode !== 'p' && !val('lgId') && !val('lgPw')) renderLogin(); }, () => { });
-onSnapshot(doc(db, 'public_config', 'system'), d => { if (!d.exists()) return; const x = d.data(); Object.assign(PAYMENT, { supportWhatsapp: x.supportWhatsapp || '', upiId: x.upiId || '', qrImage: x.qrImage || '', bankInfo: x.bankInfo || '' }); if (num(x.remindDays) > 0) REMIND_DAYS = num(x.remindDays); }, () => { });
+onSnapshot(doc(db, 'public_config', 'system'), d => { if (!d.exists()) return; const x = d.data(); Object.assign(PAYMENT, { supportPhone: x.supportPhone || '', supportWhatsapp: x.supportWhatsapp || '', upiId: x.upiId || '', qrImage: x.qrImage || '', bankInfo: x.bankInfo || '' }); if (num(x.remindDays) > 0) REMIND_DAYS = num(x.remindDays); }, () => { });
 if (view === 'shop') startShop(); else if (view === 'receipt') startReceipt(); else { onAuthStateChanged(auth, handleUser); }
+
+
+/* ===== Update: top bar, cash breakdown, label drag, Excel, invoice name ===== */
+const hist = [];
+const go0 = A.go; A.go = p => { if (p !== S.page) hist.push(S.page); go0(p); };
+A.back = () => { closeModal(); const p = hist.pop(); if (p) go0(p); };
+function topBar() {
+  const ph = esc(PAYMENT.supportPhone || ''), w = PAYMENT.supportWhatsapp;
+  return `<div class="flex items-center justify-between gap-2 px-2 py-1 bg-white border-b text-sm">
+    <button class="border rounded px-3 py-1 font-semibold" onclick="A.back()">← Back</button>
+    <div class="flex gap-2 items-center">${ph ? `<a href="tel:${ph}">📞 ${ph}</a>` : ''}${w ? `<a class="bg-green-600 text-white rounded px-2 py-1" target="_blank" href="${wa(w, 'Complaint - Store: ' + (S.settings?.storeName || '') + '\n')}">WhatsApp অভিযোগ</a>` : ''}</div></div>`;
+}
+A.cashCalc = () => {
+  const t = today(), m = cashMap(), c = m[t] || ZERO;
+  const rows = [['আগের ক্যাশ (Opening)', openingCash(t, m)], ['+ ক্যাশ সেল', c.sales], ['+ কাস্টমার বাকি জমা (ক্যাশ)', c.due], ['− মাল কেনা', -c.pur], ['− সাপ্লায়ার পেমেন্ট', -c.sup], ['− খরচ', -c.exp], ['− রিটার্ন ফেরত', -c.ret], ['ড্রয়ারে মোট ক্যাশ', closingCash(t, m)]];
+  modal('Cash in Hand', `<table class="tbl">${rows.map(([k, v]) => `<tr><td>${k}</td><td class="text-right font-semibold">${money(v)}</td></tr>`).join('')}</table><p class="text-xs mt-2">PhonePe/UPI/Card ড্রয়ারের ক্যাশে ধরা হয় না।</p>`);
+};
+
+const field0 = A.bcField; A.bcField = (k, v) => { field0(k, v); (PS.sizeFields ||= {})[bcState().size] = { ...bcState().fields }; bcTuneSave(); };
+const set0 = A.bcSet; A.bcSet = (k, v, x) => { if (k === 'size') bcState().fields = { ...PS.bcFields, ...PS.sizeFields?.[v] }; set0(k, v, x); };
+
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest?.('#bcPrev [data-k]'); if (!el) return;
+  e.preventDefault();
+  const k = el.dataset.k, lbl = el.closest('.bcl'), t = bcTune(k), px = lbl.getBoundingClientRect().width / parseFloat(lbl.style.width);
+  const x0 = e.clientX, y0 = e.clientY; let x = t.x, y = t.y;
+  const base = el.style.transform.replace(/translate\([^)]*\)/, '');
+  const move = ev => { x = r2(num(t.x) + (ev.clientX - x0) / px); y = r2(num(t.y) + (ev.clientY - y0) / px); el.style.transform = `translate(${x}mm,${y}mm) ${base}`; };
+  const stop = () => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop);
+    A.bcTuneSet(k, 'x', x); A.bcTuneSet(k, 'y', y);
+    if ($('#pbCtl')) $('#pbCtl').innerHTML = pbCtlHTML(); else renderPage();
+    bcRefresh();
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+});
+
+/* shrink label text until it is not cut off */
+const draw0 = drawBarcodes; drawBarcodes = root => {
+  draw0(root);
+  root.querySelectorAll('.bcl>div:not(.bcl-2)').forEach(d => { let f = parseFloat(getComputedStyle(d).fontSize); while (d.clientWidth && d.scrollWidth > d.clientWidth && f > 4) d.style.fontSize = (f -= .5) + 'px'; });
+};
+
+/* every export as a real Excel file */
+const csv0 = csvDownload; csvDownload = (name, head, rows) => {
+  if (!window.XLSX) return csv0(name, head, rows);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...rows]), 'Data'); XLSX.writeFile(wb, name + '.xlsx');
+};
+
+/* invoice store name: size and position (saved on this device) */
+A.nameStyle = (k, v) => { PS[k] = v; bcTuneSave(); };
+const ps0 = printSettingsHTML; printSettingsHTML = (...a) => `<div class="p-2 flex flex-wrap gap-3 text-sm">
+  <label>ইনভয়েসে স্টোর নামের সাইজ % <input type="number" min="60" max="250" step="10" class="border rounded w-20" value="${num(PS.nameSize) || 100}" onchange="A.nameStyle('nameSize',this.value)"></label>
+  <label>জায়গা <select class="border rounded" onchange="A.nameStyle('nameAlign',this.value)">${['left', 'center', 'right'].map(v => `<option ${(PS.nameAlign || 'center') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>` + ps0(...a);
