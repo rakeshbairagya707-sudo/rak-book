@@ -5,7 +5,7 @@ rules_version = '2';
 //
 //  Data layout
 //    stores/{storeId}                       license + subscription record (Super Admin writes)
-//    stores/{storeId}/<items|customers|sales|online_orders|users|...>   ONE shop's private data
+//    stores/{storeId}/<items|customers|sales|online_orders|return_requests|users|...>   ONE shop's private data
 //    store_directory/{storeId}              public: name + status + expiry (decides if the online store is open)
 //    uid_map/{authUid}, login_index/{loginId}   staff login lookup (carry storeId)
 //    renewal_requests/{id}                  payment details submitted by customers
@@ -192,6 +192,23 @@ service cloud.firestore {
       match /users/{uid} {
         allow read: if member(sid) || (signedIn() && resource.data.authUid == request.auth.uid);   // second part = a user reading their own profile at login
         allow write: if ownerLive(sid);
+      }
+      // online-store return requests: a customer sends one from the public store (only while the owner has Returns switched ON);
+      // the shop (owner / staff) reads and answers them; a verified buyer can read only their own requests
+      match /return_requests/{id} {
+        allow read: if member(sid)
+                    || (live(sid) && request.auth != null && request.auth.token.get('buyerPhone', '') != ''
+                        && resource.data.get('buyerPhone', '') == request.auth.token.get('buyerPhone', ''));
+        allow create: if live(sid) && onlineOn(sid)
+                      && get(/databases/$(database)/documents/stores/$(sid)/store_public/settings).data.get('returnsOn', false) == true
+                      && request.resource.data.status == 'Requested'
+                      && request.resource.data.keys().hasOnly(['orderNo', 'phone', 'buyerPhone', 'name', 'items', 'reason', 'note', 'status', 'ts', 'date', 'storeId'])
+                      && request.resource.data.orderNo is string && request.resource.data.orderNo.size() <= 40
+                      && request.resource.data.items is string && request.resource.data.items.size() <= 600
+                      && request.resource.data.note is string && request.resource.data.note.size() <= 600
+                      && request.resource.data.phone is string && request.resource.data.phone.size() <= 15;
+        allow update: if can1(sid, 'canManageOrders');
+        allow delete: if ownerLive(sid);
       }
       match /online_orders/{id} {
         // owner / staff with order permissions, or the delivery boy the order is assigned to

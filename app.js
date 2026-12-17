@@ -52,7 +52,7 @@ const fdt = ts => ts ? new Date(ts).toLocaleString('en-IN', { dateStyle: 'medium
 const val = id => { const e = document.getElementById(id); return e ? e.value : ''; };
 const chk = id => { const e = document.getElementById(id); return !!(e && e.checked); };
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'FREE'];
-const sizeLabel = s => s === 'FREE' ? 'Free Size' : s;
+const sizeLabel = s => s === 'FREE' ? bizOf().free : s;
 const stockOf = it => Object.values(it?.sizeStock || {}).reduce((a, v) => a + num(v), 0);
 /* ---- Product variants: a variant's stock lives in sizeStock under its own id (e.g. "vk3x9a"); its details are in item.variants[] ---- */
 const variantsOf = it => Array.isArray(it?.variants) ? it.variants : [];
@@ -121,7 +121,7 @@ const VIEW = { item: true, qty: true, sno: true, img: true, mrp: true, pur: fals
 const normPaper = f => ({ thermal: '80', '80': '80', '58': '58', a4: 'a4', a5: 'a5' }[String(f).toLowerCase()] || '80');
 const paperSize = () => normPaper(PS.paper || S.settings.invoiceFormat);
 const paperOpts = cur => [['58', '58mm Thermal'], ['80', '80mm Thermal'], ['a4', 'A4'], ['a5', 'A5']].map(([v, l]) => `<option value="${v}" ${normPaper(cur) === v ? 'selected' : ''}>${l}</option>`).join('');
-const itemHay = i => [i.name, i.sku, i.brand, i.category, i.color, ...variantsOf(i).map(v => v.label + ' ' + (v.barcode || ''))].join(' ').toLowerCase();
+const itemHay = i => [i.name, i.alt, i.hsn, i.sku, i.brand, i.category, i.color, ...variantsOf(i).map(v => v.label + ' ' + (v.barcode || ''))].join(' ').toLowerCase();
 const itemOf = l => S.items.find(i => i.id === l.itemId);
 /* ---- unique 4-digit barcodes (1001-9999) for products and variants ---- */
 const usedCodes = (skipId = '', extra = []) => { const s = new Set(extra.filter(Boolean).map(x => String(x).trim().toLowerCase())); S.items.forEach(i => { if (i.id === skipId) return; if (i.sku) s.add(String(i.sku).toLowerCase()); variantsOf(i).forEach(v => v.barcode && s.add(String(v.barcode).toLowerCase())); }); return s; };
@@ -184,10 +184,10 @@ const isOwner = () => !!S.user?.isOwner;
 const can = k => isOwner() || S.user?.permissions?.[k] === true;
 
 /* ===================== 4. STATE ===================== */
-const DEF_SETTINGS = { storeName: 'My Garment Store', tagline: '', address: '', phone: '', email: '', gstin: '', deliveryCharge: 50, freeDelivery: 1000, pickup: true, whatsapp: '', footer: 'Exchange within 7 days with bill. No cash refund.', invoiceFormat: 'thermal', lowStock: 5, upiId: '' };
+const DEF_SETTINGS = { storeName: 'My Store', tagline: '', address: '', phone: '', email: '', gstin: '', deliveryCharge: 50, freeDelivery: 1000, pickup: true, whatsapp: '', footer: 'Exchange within 7 days with bill. No cash refund.', invoiceFormat: 'thermal', lowStock: 5, upiId: '' };
 const S = {
   user: null, page: 'dashboard', settings: { ...DEF_SETTINGS }, loaded: {},
-  items: [], customers: [], suppliers: [], sales: [], returns: [], purchases: [], expenses: [], orders: [], users: [], duePays: [], supPays: [], cash: {},
+  items: [], customers: [], suppliers: [], sales: [], returns: [], purchases: [], expenses: [], orders: [], users: [], duePays: [], supPays: [], retReqs: [], cash: {},
   pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, showProfit: false, colOpen: false, charges: [], date: '', memo: '', editId: '', orig: null }, bc: null, flt: {},
   inv: { q: '', cat: '' }, ordF: 'Pending', expTab: 'exp', cashDate: today(), dueQ: '', userF: 'all',
   rep: { tab: 'sales', from: addDays(today(), -30), to: today() },
@@ -343,8 +343,8 @@ function listen(name, key, q) {
 function startApp() {
   if (S.user.isDelivery) listen('online_orders', 'orders', query(scol('online_orders'), where('assignedDeliveryBoyId', '==', S.user.id)));
   else {
-    [['items', 'items'], ['customers', 'customers'], ['suppliers', 'suppliers'], ['sales', 'sales'], ['returns', 'returns'], ['purchases', 'purchases'], ['expenses', 'expenses'], ['online_orders', 'orders'], ['users', 'users'], ['dues_payments', 'duePays'], ['supplier_payments', 'supPays'], ['cash', 'cash']].forEach(([n, k]) => listen(n, k));
-    dunsubs.push(onSnapshot(sdoc('meta', 'settings'), d => { S.settings = { ...DEF_SETTINGS, ...(d.data() || {}) }; try { localStorage.setItem('storeCache', JSON.stringify({ storeName: S.settings.storeName })); } catch (e) { } S.loaded.settings = true; refresh(); }));
+    [['items', 'items'], ['customers', 'customers'], ['suppliers', 'suppliers'], ['sales', 'sales'], ['returns', 'returns'], ['purchases', 'purchases'], ['expenses', 'expenses'], ['online_orders', 'orders'], ['users', 'users'], ['dues_payments', 'duePays'], ['supplier_payments', 'supPays'], ['cash', 'cash'], ['return_requests', 'retReqs']].forEach(([n, k]) => listen(n, k));
+    dunsubs.push(onSnapshot(sdoc('meta', 'settings'), d => { S.settings = { ...DEF_SETTINGS, ...(d.data() || {}) }; try { localStorage.setItem('storeCache', JSON.stringify({ storeName: S.settings.storeName })); } catch (e) { } S.loaded.settings = true; applyBiz(); refresh(); }));
   }
   renderShell();
 }
@@ -377,6 +377,8 @@ const NAV = [
   { id: 'due', label: '📒 Customer Due (বাকি খাতা)', p: 'canViewDue' },
   { id: 'expenses', label: '💸 Expenses & Cashbook', p: 'canViewExpenses' },
   { id: 'reports', label: '📈 Reports', p: 'canViewReports', f: 'reports' },
+  { id: 'gst', label: '🧮 GST Reports', p: 'canViewReports', f: 'reports' },
+  { id: 'retreq', label: '↩ Online Returns', p: 'canViewOrders', badge: false, f: 'online' },
   { id: 'users', label: '👥 Staff Management', p: 'canViewUsers', f: 'staff' },
   { id: 'settings', label: '⚙️ Store Settings', owner: true },
   { id: 'admin', label: '🛡 Admin / Subscriptions', super: true, grp: 'main' },
@@ -476,15 +478,16 @@ const vPrefix = v => v.type === 'Size' ? '' : v.type === 'Custom' ? String(v.cna
 const vBuildLabel = v => { const p = vPrefix(v), x = String(v.value || '').trim(); return p ? p + ': ' + x : x; };
 
 const stockOp = (b, it, size, delta) => {
+  if (it.noStock) return;                                   // restaurant / service items: stock is not tracked
   b.update(sdoc('items', it.id), { [`sizeStock.${size}`]: increment(delta) });
   if (it.showOnline) b.update(sdoc('store_items', it.id), { [`sizeStock.${size}`]: increment(delta) });
 };
 async function syncMirror(id, it) {
   if (it.showOnline) await setDoc(sdoc('store_items', id), {
-    name: it.name, category: it.category || '', brand: it.brand || '', color: it.color || '', desc: it.desc || '', mrp: num(it.mrp), price: num(it.price),
+    name: it.name, alt: it.alt || '', unit: it.unit || '', category: it.category || '', brand: it.brand || '', color: it.color || '', desc: it.desc || '', mrp: num(it.mrp), price: num(it.price),
     photo: it.photo || '', photos: it.photos || [],
     variants: variantsOf(it).map(v => ({ id: v.id, type: v.type || '', value: v.value || '', label: v.label, mrp: num(v.mrp), price: num(v.price), barcode: v.barcode || '' })),   // cost is never published
-    sizeStock: it.sizeStock || {}
+    sizeStock: it.noStock ? { FREE: 9999 } : (it.sizeStock || {})
   });
   else await deleteDoc(sdoc('store_items', id)).catch(() => { });
 }
@@ -495,7 +498,7 @@ function priceSpan(i) {
 }
 PAGES.inventory = () => {
   const cats = allCats(), cost = can('canViewCostPrice');
-  const html = title('Garment Inventory', `${can('canCreateEditStock') ? `<button class="${BP}" onclick="A.itemForm()">+ Add Garment</button>` : ''}<button class="${BG}" onclick="A.bcOpen([])">🏷 Barcode Print</button>${can('canCreateEditStock') ? `<button class="${BG}" onclick="A.catNew('')">+ Category</button>${ioButtons('items')}` : ''}${can('canViewSuppliers') ? `<button class="${BG}" onclick="A.go('purchase')">📥 Purchase Entry</button>` : ''}`) +
+  const html = title(bizKey() === 'garment' ? 'Garment Inventory' : bizOf().inv.replace(/^\S+\s/, ''), `${can('canCreateEditStock') ? `<button class="${BP}" onclick="A.itemForm()">+ Add ${bizOf().item}</button>` : ''}<button class="${BG}" onclick="A.bcOpen([])">🏷 Barcode Print</button>${can('canCreateEditStock') ? `<button class="${BG}" onclick="A.catNew('')">+ Category</button>${ioButtons('items')}` : ''}${can('canViewSuppliers') ? `<button class="${BG}" onclick="A.go('purchase')">📥 Purchase Entry</button>` : ''}`) +
     card(`<div class="flex flex-wrap gap-2 mb-3"><input id="invQ" class="${IN} md:w-72" placeholder="Search name / barcode / brand / color / variant" value="${esc(S.inv.q)}" oninput="A.invQ(this.value)">
     <select class="${IN} md:w-48" onchange="A.invCat(this.value)"><option value="">All categories</option>${cats.map(c => `<option ${S.inv.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
     <div class="scroll-x"><table class="tbl"><thead><tr><th>Photo</th><th>Item</th><th>Stock by size / variant</th>${cost ? '<th>Cost</th>' : ''}<th>MRP</th><th>Price</th><th>GST</th><th>Online</th><th></th></tr></thead><tbody id="invBody">${invRows(invList(), cost)}</tbody></table></div>`);
@@ -595,6 +598,7 @@ function itemFieldsHTML(id, i0) {
   const cost = can('canViewCostPrice');
   return `<div class="grid grid-cols-2 gap-3">
     <div class="col-span-2"><label class="${LBL}">Item Name *</label><input id="f_name" class="${IN}" value="${esc(i.name)}"></div>
+    <div class="col-span-2"><label class="${LBL}">🔎 Alternate names / search words (comma separated) — customers may search by these in the online store</label><input id="f_alt" class="${IN}" placeholder="e.g. kurti, kurta, ladies top" value="${esc(i.alt)}"></div>
     <div><label class="${LBL}">Category</label>${catField('f_cat', i.category || '')}</div>
     <div><label class="${LBL}">Brand</label><input id="f_brand" class="${IN}" value="${esc(i.brand)}"></div>
     <div><label class="${LBL}">Color</label><input id="f_color" class="${IN}" value="${esc(i.color)}"></div>
@@ -603,27 +607,30 @@ function itemFieldsHTML(id, i0) {
     <div><label class="${LBL}">MRP ₹</label><input id="f_mrp" type="number" min="0" class="${IN}" value="${num(i.mrp) || ''}" oninput="A.px('f','mrp')"></div>
     <div><label class="${LBL}">Discount %</label><input id="f_disc" type="number" min="0" max="100" step="any" class="${IN}" value="${discOf(i.mrp, i.price)}" oninput="A.px('f','disc')"></div>
     <div><label class="${LBL}">Selling Price ₹ * <span class="font-normal text-slate-400">(default for sizes &amp; variants without own price)</span></label><input id="f_price" type="number" min="0" class="${IN}" value="${num(i.price) || ''}" data-manual="${num(i.mrp) && num(i.price) > num(i.mrp) ? 1 : ''}" oninput="A.px('f','price')"></div>
-    <div><label class="${LBL}">GST % (included in price)</label><select id="f_gst" class="${IN}">${[0, 5, 12, 18].map(g => `<option ${num(i.gst) === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
+    <div><label class="${LBL}">GST % (included in price)</label><select id="f_gst" class="${IN}">${GST_RATES.map(g => `<option ${num(i.gst) === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
+    <div><label class="${LBL}">HSN / SAC code</label><input id="f_hsn" class="${IN}" inputmode="numeric" maxlength="8" placeholder="e.g. 6109" value="${esc(i.hsn)}"></div>
+    <div><label class="${LBL}">Unit</label><select id="f_unit" class="${IN}">${UNITS.map(u => `<option ${(i.unit || bizOf().unit) === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+    <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="f_nostock" type="checkbox" ${i.noStock ? 'checked' : ''}> Don't track stock (food / service)</label></div>
     <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="f_online" type="checkbox" ${i.showOnline ? 'checked' : ''}> Show in Online Store</label></div>
-    <div class="col-span-2"><label class="${LBL}">Stock by size</label><div class="grid grid-cols-4 gap-2">${SIZES.map(s => `<div><div class="text-xs text-center text-slate-500">${sizeLabel(s)}</div><input id="f_s_${s}" type="number" min="0" class="${IN} text-center" value="${num(i.sizeStock?.[s])}"></div>`).join('')}</div></div>
+    <div class="col-span-2"><label class="${LBL}">${bizOf().sizeLbl}</label><div class="grid grid-cols-4 gap-2">${bizSizes().map(s => `<div><div class="text-xs text-center text-slate-500">${sizeLabel(s)}</div><input id="f_s_${s}" type="number" min="0" class="${IN} text-center" value="${num(i.sizeStock?.[s])}"></div>`).join('')}</div></div>
     ${variantEditorHTML('f')}
-    <div class="col-span-2"><label class="${LBL}">Description (shown online)</label><textarea id="f_desc" rows="2" class="${IN}">${esc(i.desc)}</textarea></div>
+    <div class="col-span-2"><label class="${LBL}">Product description (shown in the online store)</label><textarea id="f_desc" rows="2" class="${IN}">${esc(i.desc)}</textarea></div>
     ${photoEditorHTML('f')}
   </div>`;
 }
 A.itemForm = id => {
-  let i0 = null; if (!id) { i0 = { sizeStock: {}, gst: 5, showOnline: true, sku: '' }; try { i0.sku = genBarcode(usedCodes('')); } catch (e) { return toast(e.message, 'err'); } }
-  modal(id ? 'Edit Garment' : 'Add Garment', itemFieldsHTML(id, i0) + `<div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.itemSave('${id || ''}')">Save</button></div>`, true);
+  let i0 = null; if (!id) { i0 = { sizeStock: {}, gst: bizOf().gst, noStock: !!bizOf().noStock, unit: bizOf().unit, showOnline: true, sku: '' }; try { i0.sku = genBarcode(usedCodes('')); } catch (e) { return toast(e.message, 'err'); } }
+  modal((id ? 'Edit ' : 'Add ') + bizOf().item, itemFieldsHTML(id, i0) + `<div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.itemSave('${id || ''}')">Save</button></div>`, true);
 };
 async function itemSaveCore(id) {
   if (!can('canCreateEditStock')) throw new Error('No permission');
   const name = val('f_name').trim(); if (!name) throw new Error('Item name required');
   const old = id ? S.items.find(x => x.id === id) : null, used = usedCodes(id || '');
-  const sizeStock = {}; SIZES.forEach(s => sizeStock[s] = Math.max(0, Math.floor(num(val('f_s_' + s)))));
+  const sizeStock = {}; SIZES.forEach(s => sizeStock[s] = bizSizes().includes(s) ? Math.max(0, Math.floor(num(val('f_s_' + s)))) : Math.max(0, num(old?.sizeStock?.[s])));
   const sku = checkBarcode(val('f_sku').trim() || genBarcode(used), old?.sku, used);
   const { variants, stock } = collectVariants('f', old, used); Object.assign(sizeStock, stock);
   const P = VF.f, photos = P.photos.slice(0, MAX_PHOTOS), photo = photos[P.primary] || photos[0] || '';
-  const d = { name, category: val('f_cat').trim(), brand: val('f_brand').trim(), color: val('f_color').trim(), sku, mrp: num(val('f_mrp')), price: num(val('f_price')), gst: num(val('f_gst')), showOnline: chk('f_online'), desc: val('f_desc').trim(), photo, photos, variants, sizeStock, updatedAt: Date.now() };
+  const d = { name, category: val('f_cat').trim(), brand: val('f_brand').trim(), color: val('f_color').trim(), sku, mrp: num(val('f_mrp')), price: num(val('f_price')), gst: num(val('f_gst')), hsn: val('f_hsn').trim(), alt: val('f_alt').trim(), unit: val('f_unit') || bizOf().unit, noStock: chk('f_nostock'), showOnline: chk('f_online'), desc: val('f_desc').trim(), photo, photos, variants, sizeStock, updatedAt: Date.now() };
   if (d.price <= 0) throw new Error('Selling price required');
   if (!id && overLimit('maxProducts', S.items.length)) throw new Error(limitMsg('products'));
   if (!d.mrp) d.mrp = d.price;
@@ -635,7 +642,7 @@ async function itemSaveCore(id) {
   return rid;
 }
 A.itemSave = id => run(async () => { await itemSaveCore(id); closeModal(); toast('Saved'); });
-A.itemDel = id => { if (!confirm('Delete this garment permanently?')) return; run(async () => { await deleteDoc(sdoc('items', id)); await deleteDoc(sdoc('store_items', id)).catch(() => { }); toast('Deleted'); }); };
+A.itemDel = id => { if (!confirm('Delete this item permanently?')) return; run(async () => { await deleteDoc(sdoc('items', id)); await deleteDoc(sdoc('store_items', id)).catch(() => { }); toast('Deleted'); }); };
 
 /* ---------- Quick Add Product (from POS panel or Purchase Entry) ---------- */
 A.quickAdd = ctx => {
@@ -645,6 +652,10 @@ A.quickAdd = ctx => {
   const cost = can('canViewCostPrice'), pur = ctx === 'pur';
   modal('+ Quick Add Product', `<form onsubmit="event.preventDefault();A.qaSave('${ctx}')"><div class="grid grid-cols-2 gap-3">
     <div class="col-span-2"><label class="${LBL}">Product Name *</label><input id="q_name" class="${IN}" autocomplete="off"></div>
+    <div class="col-span-2"><label class="${LBL}">🔎 Alternate names (comma separated)</label><input id="q_alt" class="${IN}" placeholder="other names customers may search"></div>
+    <div><label class="${LBL}">HSN / SAC code</label><input id="q_hsn" class="${IN}" inputmode="numeric" maxlength="8"></div>
+    <div><label class="${LBL}">GST % (included)</label><select id="q_gst" class="${IN}">${GST_RATES.map(g => `<option ${bizOf().gst === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
+    <div class="col-span-2"><label class="${LBL}">Description (optional)</label><textarea id="q_desc" rows="2" class="${IN}"></textarea></div>
     <div><label class="${LBL}">Category</label>${catField('q_cat', '')}</div>
     <div><label class="${LBL}">Barcode (4-digit auto / manual) *</label><div class="flex gap-1"><input id="q_sku" class="${IN}" value="${sku}" maxlength="4" inputmode="numeric"><button type="button" class="${BG}" onclick="A.autoBc('q_sku','q')">Auto</button></div></div>
     <div><label class="${LBL}">MRP ₹</label><input id="q_mrp" type="number" min="0" class="${IN}" oninput="A.px('q','mrp')"></div>
@@ -652,7 +663,7 @@ A.quickAdd = ctx => {
     <div><label class="${LBL}">Selling Price ₹ *</label><input id="q_price" type="number" min="0" class="${IN}" oninput="A.px('q','price')"></div>
     ${cost ? `<div><label class="${LBL}">Cost Price ₹</label><input id="q_cost" type="number" min="0" class="${IN}"></div>` : ''}
     <div><label class="${LBL}">${pur ? 'Opening stock (optional — the purchase adds stock)' : 'Stock quantity'}</label><input id="q_stock" type="number" min="0" class="${IN}" value="${pur ? 0 : 1}"></div>
-    <div><label class="${LBL}">Stock size</label><select id="q_ssize" class="${IN}">${SIZES.map(s => `<option value="${s}" ${s === 'FREE' ? 'selected' : ''}>${sizeLabel(s)}</option>`).join('')}</select></div>
+    <div><label class="${LBL}">${bizOf().sizeLbl.replace('Stock by ', 'Stock ')}</label><select id="q_ssize" class="${IN}">${bizSizes().map(s => `<option value="${s}" ${s === 'FREE' ? 'selected' : ''}>${sizeLabel(s)}</option>`).join('')}</select></div>
     ${photoEditorHTML('q')}
     <details class="col-span-2"><summary class="cursor-pointer text-sm font-semibold text-indigo-700">+ Variants (optional)</summary><div class="mt-2 grid grid-cols-2 gap-3">${variantEditorHTML('q')}</div></details>
     ${pur ? '' : `<label class="col-span-2 flex items-center gap-2 text-sm font-semibold"><input id="q_cart" type="checkbox" checked> Add to cart after saving</label>`}
@@ -667,7 +678,7 @@ A.qaSave = ctx => run(async () => {
   const { variants, stock } = collectVariants('q', null, used);
   const sizeStock = {}; SIZES.forEach(s => sizeStock[s] = 0); sizeStock[val('q_ssize') || 'FREE'] = Math.max(0, Math.floor(num(val('q_stock')))); Object.assign(sizeStock, stock);
   const P = VF.q, photos = P.photos.slice(0, MAX_PHOTOS), photo = photos[P.primary] || photos[0] || '', toCart = chk('q_cart');
-  const d = { name, category: val('q_cat').trim(), brand: '', color: '', desc: '', sku, mrp: num(val('q_mrp')) || price, price, gst: 5, showOnline: false, photo, photos, variants, sizeStock, cost: can('canViewCostPrice') ? num(val('q_cost')) : 0, wholesale: 0, createdAt: Date.now(), updatedAt: Date.now() };
+  const d = { name, category: val('q_cat').trim(), brand: '', color: '', desc: val('q_desc').trim(), alt: val('q_alt').trim(), hsn: val('q_hsn').trim(), unit: bizOf().unit, noStock: !!bizOf().noStock, sku, mrp: num(val('q_mrp')) || price, price, gst: num(val('q_gst')), showOnline: false, photo, photos, variants, sizeStock, cost: can('canViewCostPrice') ? num(val('q_cost')) : 0, wholesale: 0, createdAt: Date.now(), updatedAt: Date.now() };
   const ref = await addDoc(scol('items'), d), it = { id: ref.id, ...d };
   if (!S.items.find(x => x.id === it.id)) S.items.push(it);           // usable immediately; the live listener refreshes it right after
   closeModal(); toast('Product added to inventory');
@@ -873,7 +884,7 @@ PAGES.pos = () => {
   const c = posCalc(), hb = 'rounded-lg bg-white/20 hover:bg-white/35 px-3 py-1';
   const html = `<div class="fs-page border-4 border-indigo-400 rounded-2xl bg-gradient-to-br from-indigo-50 via-sky-50 to-emerald-50 shadow-lg p-2">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white px-3 py-1.5"><div class="flex items-center gap-2"><button class="${hb} text-sm" onclick="A.menu()">☰ Menu</button><h2 class="text-lg font-bold">🧾 POS Billing</h2></div>
-      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.quickAdd('pos')">+ Quick Add <kbd>F8</kbd></button><button class="${hb}" onclick="A.recentBills()">🧾 Recent Bills</button><button class="${hb}" onclick="A.retForm()">↩ Return / Exchange</button><button class="${hb}" onclick="A.printSettings()">🖨 Print Settings</button><button class="${hb}" title="Keyboard shortcuts" onclick="A.posKeys()">⌨</button></div></div>
+      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.camScan('pos')">📷 Scan</button><button class="${hb} !bg-emerald-400/70" onclick="A.onlinePay()">📲 Online Pay (QR)</button><button class="${hb}" onclick="A.quickAdd('pos')">+ Quick Add <kbd>F8</kbd></button><button class="${hb}" onclick="A.recentBills()">🧾 Recent Bills</button><button class="${hb}" onclick="A.retForm()">↩ Return / Exchange</button><button class="${hb}" onclick="A.printSettings()">🖨 Print Settings</button><button class="${hb}" title="Keyboard shortcuts" onclick="A.posKeys()">⌨</button></div></div>
     <div id="posMeta" class="flex flex-wrap items-center gap-x-4 gap-y-1 bg-white border-2 border-indigo-200 rounded-xl px-3 py-1.5">${posMetaHTML()}</div>
     <div id="posCart" class="fs-body flex flex-col gap-2"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-2 lg:gap-0">
       <div class="flex flex-col min-h-0 bg-white rounded-xl border-2 border-sky-300 lg:rounded-r-none lg:border-r-[5px] lg:border-r-indigo-500 relative">
@@ -881,7 +892,7 @@ PAGES.pos = () => {
         <div class="p-2 flex flex-wrap gap-2 items-center">
           <div class="relative flex-1 min-w-[230px]"><input id="posQ" class="${IN} pr-16" placeholder="Scan barcode or search item name, then press Enter" value="${esc(S.pos.q)}" autocomplete="off" oninput="A.posQ(this.value)" onkeydown="if(event.key==='Enter')A.posScan(this.value)"><button class="absolute right-8 top-1/2 -translate-y-1/2 text-slate-400 px-1" title="Clear" onclick="A.posQClear()">✕</button><span class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
             <div id="posGrid" class="${S.pos.q.trim() ? '' : 'hidden'} absolute z-30 left-0 right-0 top-full mt-1 bg-white border rounded-xl shadow-xl p-2 space-y-2 max-h-[60vh] overflow-y-auto">${posResults()}</div></div>
-          <div class="flex flex-wrap gap-1 text-xs"><button class="${BG} !py-2 !px-3" onclick="A.posHold()">⏸ Hold / Draft</button><button id="heldBtn" class="${BG} !py-2 !px-3" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-2 !px-3" title="Customize Columns" onclick="A.posCols()">☰ Columns</button></div>
+          <div class="flex flex-wrap gap-1 text-xs"><button class="${BP} !py-2 !px-3" onclick="A.camScan('pos')">📷 Scan</button><button class="${BGR} !py-2 !px-3" onclick="A.onlinePay()">📲 Online Pay</button><button class="${BG} !py-2 !px-3" onclick="A.posHold()">⏸ Hold / Draft</button><button id="heldBtn" class="${BG} !py-2 !px-3" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-2 !px-3" title="Customize Columns" onclick="A.posCols()">☰ Columns</button></div>
         </div>
         <div id="posTbl" class="px-2 pb-2 flex-1 min-h-0 flex flex-col">${posTblHTML(c)}</div>
       </div>
@@ -944,7 +955,7 @@ A.posScan = code => {
   if (!ks.length) return toast('Out of stock', 'err');
   if (ks.length === 1) A.posAdd(it.id, ks[0]);
   else modal('Select size / variant — ' + esc(it.name), `<div class="flex flex-wrap gap-2">${ks.map(s => `<button class="${BP}" onclick="A.posAdd('${it.id}','${s}');A.closeModal()">${esc(vLabel(it, s))} (${availStock(it.id, s)})</button>`).join('')}</div>`);
-  S.pos.q = ''; const q = $('#posQ'); if (q) { q.value = ''; q.focus(); } posGridRefresh();
+  S.pos.q = ''; const q = $('#posQ'); if (q) { q.value = ''; if (!CAM.on) q.focus(); } posGridRefresh();
 };
 A.posAdd = (id, key) => {
   if (!can('canCreateBill')) return toast('No permission to bill', 'err');
@@ -974,7 +985,7 @@ A.posBD = v => { S.pos.billDisc = Math.max(0, num(v)); posLive(); };
 A.posQD = (v, t) => { S.pos.billDisc = num(v); S.pos.discType = t; posRender(); };
 A.posNum = (k, v) => { S.pos[k] = Math.max(0, num(v)); posLive(); };
 A.posGiven = n => { S.pos.tendered = n === 'exact' ? posCalc().pay.cash : n; const e = $('#posGiven'); if (e) e.value = S.pos.tendered || ''; posLive(); };
-A.posClear = () => { Object.assign(S.pos, { date: '', memo: '', editId: '', orig: null, cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [] }); posRender(); const m = $('#posMeta'); if (m) m.innerHTML = posMetaHTML(); };
+A.posClear = () => { Object.assign(S.pos, { date: '', memo: '', editId: '', orig: null, cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [], waPhone: '' }); posRender(); const m = $('#posMeta'); if (m) m.innerHTML = posMetaHTML(); };
 A.posApplyCredit = n => { S.pos.exch = num(n); closeModal(); if (S.page !== 'pos') A.go('pos'); else posRender(); toast('Exchange credit ' + money(n) + ' applied to the current bill', 'info'); };
 
 A.posEdit = i => {
@@ -989,7 +1000,7 @@ A.posEdit = i => {
     <div><label class="${LBL}">MRP ₹</label><input id="pe_m" type="number" min="0" class="${IN}" value="${num(l.mrp)}"></div>
     <div><label class="${LBL}">Rate / Selling Price ₹</label><input id="pe_p" type="number" min="0" class="${IN}" value="${num(l.price)}"></div>
     <div><label class="${LBL}">Discount</label><div class="flex"><input id="pe_dv" type="number" min="0" step="any" class="${IN} rounded-r-none" value="${dt ? pf(dt) : ''}"><select id="pe_du" class="border rounded-r-lg px-2 text-sm"><option value="₹" ${isP ? '' : 'selected'}>₹</option><option value="%" ${isP ? 'selected' : ''}>%</option></select></div></div></div>
-    ${canProd ? `<details class="mt-4 border rounded-xl p-3"><summary class="cursor-pointer font-semibold text-indigo-700">📦 Edit the product itself — all Add Garment options (category, brand, color, barcode, cost, GST, stock, variants, photos…)</summary><label class="flex items-center gap-2 text-sm font-semibold mt-3"><input id="pe_sp" type="checkbox"> Save these product changes to inventory when I press Save</label><div class="mt-3">${itemFieldsHTML(it.id)}</div></details>` : ''}
+    ${canProd ? `<details class="mt-4 border rounded-xl p-3"><summary class="cursor-pointer font-semibold text-indigo-700">📦 Edit the product itself — all Add Item options (category, brand, color, barcode, cost, GST, stock, variants, photos…)</summary><label class="flex items-center gap-2 text-sm font-semibold mt-3"><input id="pe_sp" type="checkbox"> Save these product changes to inventory when I press Save</label><div class="mt-3">${itemFieldsHTML(it.id)}</div></details>` : ''}
     <div class="flex justify-between gap-2 mt-4"><button class="${BR}" onclick="A.posRm(${i});A.closeModal()">🗑 Remove</button><div class="flex gap-2"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.posEditSave(${i})">Save</button></div></div>`, true);
 };
 A.posEditKey = (i, k) => { const l = S.pos.cart[i], it = S.items.find(x => x.id === l.itemId); if (!it) return; $('#pe_p').value = priceOf(it, k); $('#pe_m').value = mrpOf(it, k); };
@@ -1145,8 +1156,8 @@ async function receiptLink(s) {
   const mk = 'rcptMap_' + SID, map = LS.get(mk, {}); let rid = map[s.id];
   if (!rid) {
     rid = rndStr(20); const st = S.settings;
-    const sale = { no: s.no, ts: num(s.ts), customerName: s.customerName || 'Walk-in', lines: s.lines.map(l => ({ name: l.name || '', vlabel: lineLbl(l, itemOf(l)) || '', size: l.size || '', qty: num(l.qty), free: num(l.free), price: num(l.price), mrp: num(l.mrp), disc: num(l.disc) })), subtotal: num(s.subtotal), billDisc: num(s.billDisc), exchAdj: num(s.exchAdj), charges: (s.charges || []).map(x => ({ name: x.name || '', amt: num(x.amt) })), delivery: num(s.delivery), total: num(s.total), tax: num(s.tax), payments: { cash: num(s.payments?.cash), upi: num(s.payments?.upi), card: num(s.payments?.card), due: num(s.payments?.due) }, payMode: s.payMode || '', tendered: num(s.tendered), change: num(s.change) };
-    await setDoc(sdoc('receipts', rid), { createdAt: Date.now(), saleNo: s.no, store: { storeName: st.storeName || '', tagline: st.tagline || '', address: st.address || '', phone: st.phone || '', gstin: st.gstin || '', footer: st.footer || '', upiId: st.upiId || '' }, sale });
+    const sale = { no: s.no, ts: num(s.ts), customerName: s.customerName || 'Walk-in', lines: s.lines.map(l => ({ name: l.name || '', hsn: l.hsn || '', gst: num(l.gst), vlabel: lineLbl(l, itemOf(l)) || '', size: l.size || '', qty: num(l.qty), free: num(l.free), price: num(l.price), mrp: num(l.mrp), disc: num(l.disc) })), subtotal: num(s.subtotal), billDisc: num(s.billDisc), exchAdj: num(s.exchAdj), charges: (s.charges || []).map(x => ({ name: x.name || '', amt: num(x.amt) })), delivery: num(s.delivery), total: num(s.total), tax: num(s.tax), customerGstin: s.customerGstin || '', payments: { cash: num(s.payments?.cash), upi: num(s.payments?.upi), card: num(s.payments?.card), due: num(s.payments?.due) }, payMode: s.payMode || '', tendered: num(s.tendered), change: num(s.change) };
+    await setDoc(sdoc('receipts', rid), { createdAt: Date.now(), saleNo: s.no, store: { storeName: st.storeName || '', tagline: st.tagline || '', address: st.address || '', phone: st.phone || '', gstin: st.gstin || '', footer: st.footer || '', upiId: st.upiId || '', bankHolder: st.bankHolder || '', bankName: st.bankName || '', bankAcc: st.bankAcc || '', bankIfsc: st.bankIfsc || '', showBank: !!st.showBank }, sale });
     map[s.id] = rid; LS.set(mk, map);
   }
   return base() + '?store=' + encodeURIComponent(SID) + '&view=receipt&r=' + rid;
@@ -1185,10 +1196,10 @@ A.posCheckout = () => run(async () => {
   const t = p.date || today(), no = p.memo.trim() || old?.no || nextNo(t);
   if (S.sales.some(s => s.id !== p.editId && String(s.no).toLowerCase() === no.toLowerCase())) throw new Error('Memo No ' + no + ' is already used — enter a different number');
   const clock = new Date().toTimeString().slice(0, 8), ts = old && old.date === t ? old.ts : t === today() ? Date.now() : new Date(t + 'T' + clock).getTime();
-  const lines = c.lines.map(l => ({ itemId: l.itemId, name: l.name || l.it.name, size: l.size, vlabel: lineLbl(l, l.it.id ? l.it : null), qty: l.qty, free: num(l.free), price: num(l.price), mrp: num(l.mrp), disc: l.disc, net: Math.round(l.net * c.ratio * 100) / 100, gst: num(l.it.gst), cost: old?.lines.find(o => o.itemId === l.itemId && o.size === l.size)?.cost ?? costOf(l.it, l.size) }));
+  const lines = c.lines.map(l => ({ itemId: l.itemId, name: l.name || l.it.name, size: l.size, vlabel: lineLbl(l, l.it.id ? l.it : null), qty: l.qty, free: num(l.free), price: num(l.price), mrp: num(l.mrp), disc: l.disc, net: Math.round(l.net * c.ratio * 100) / 100, gst: num(l.it.gst), hsn: l.it.hsn || '', unit: l.it.unit || '', cost: old?.lines.find(o => o.itemId === l.itemId && o.size === l.size)?.cost ?? costOf(l.it, l.size) }));
   const cost = sum(lines, l => l.cost * (l.qty + num(l.free))), multi = p.payMode === 'Multi', given = multi ? c.paid : num(p.tendered), change = multi ? c.change : (given > 0 && c.pay.cash > 0 ? Math.max(0, given - c.pay.cash) : 0);
   const usedPm = ['cash', 'upi', 'card'].filter(k => num(p.pay[k]) > 0), pmLabel = multi ? (usedPm.length > 1 ? 'Split' : usedPm.length ? { cash: 'Cash', upi: 'UPI', card: 'Card' }[usedPm[0]] : 'Due') : p.payMode;
-  const sale = { no, date: t, ts, customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || '', customerPin: cust?.pin || '', lines, subtotal: c.sub, billDisc: c.bd, exchAdj: c.exch, charges: (p.charges || []).map(x => ({ name: x.name, amt: num(x.amt) })), extra: c.ex, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, payMode: pmLabel, tendered: given, change, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: 'pos', by: old?.by || S.user.name, ...(old ? { editedAt: Date.now(), editedBy: S.user.name } : {}) };
+  const sale = { no, date: t, ts, customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || p.waPhone || '', customerPin: cust?.pin || '', customerGstin: cust?.gstin || '', lines, subtotal: c.sub, billDisc: c.bd, exchAdj: c.exch, charges: (p.charges || []).map(x => ({ name: x.name, amt: num(x.amt) })), extra: c.ex, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, payMode: pmLabel, tendered: given, change, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: 'pos', by: old?.by || S.user.name, ...(old ? { editedAt: Date.now(), editedBy: S.user.name } : {}) };
   const b = writeBatch(db), sref = old ? sdoc('sales', old.id) : doc(scol('sales'));
   b.set(sref, sale);
   const delta = {}, move = (id, size, q) => { const k = id + '|' + size; delta[k] = num(delta[k]) + q; };
@@ -1249,7 +1260,7 @@ function thermalHTML(s, p) {
   line(); row('Total Quantity', `${T.qty} pcs${T.free ? ' + ' + T.free + ' free' : ''}`); row('Total MRP', rs(T.mrp));
   if (num(s.billDisc)) row('Invoice Discount', '- ' + rs(s.billDisc)); if (num(s.exchAdj)) row('Exchange / Return adj.', '- ' + rs(s.exchAdj)); if (num(s.delivery)) row('Delivery', rs(s.delivery));
   (s.charges || []).forEach(x => row(x.name, rs(x.amt))); row('Total Discount', rs(T.saved), 'b');
-  line('='); row('FINAL PRICE', rs(s.total), 'b'); line('='); if (num(s.tax)) row('GST included', rs(s.tax));
+  line('='); row('FINAL PRICE', rs(s.total), 'b'); line('='); if (num(s.tax)) { row('GST included', rs(s.tax)); gstSplit(s).forEach(([a, b]) => row('  ' + a, rs(b))); }
   const pay = s.payments || {}, chg = num(s.change), paid = num(pay.cash) + num(pay.upi) + num(pay.card), due = num(pay.due);
   if (num(pay.cash)) row('Cash', rs(pay.cash)); if (num(pay.upi)) row('PhonePe / UPI', rs(pay.upi)); if (num(pay.card)) row('Card', rs(pay.card));
   if (chg > 0) { row('Amount Received', rs(paid + chg)); row('Change Returned', rs(chg)); }
@@ -1257,6 +1268,7 @@ function thermalHTML(s, p) {
   if (T.saved > 0) { line('*'); mid('YOU SAVED ' + rs(T.saved), 'b'); line('*'); }
   const q = billQR(s);
   if (q) { out.push(`<div class="qr">${q.img}</div>`); mid(q.label); }
+  if (bankLines().length) { line(); mid('BANK DETAILS', 'b'); bankLines().forEach(x => left(x)); }
   line(); if (st.footer) mid(st.footer); if (PS.footer) mid(PS.footer); if (!/thank\s*you/i.test(PS.footer + st.footer)) mid('Thank you! Visit again.', 'b');
   return `<div class="inv rcpt rcpt-${p}">${out.join('')}</div>`;
 }
@@ -1274,18 +1286,18 @@ function invoiceHTML(s, fmt) {
   if (p === '58') items = s.lines.map((l, i) => `<div style="margin:4px 0;word-break:break-word"><div style="font-weight:700">${i + 1}. ${esc(l.name)}</div><div style="font-size:${FS - 1}px">${lbl(l)}${V.mrp && num(l.mrp) ? ' | MRP ' + n2(l.mrp) : ''}</div>${row(`${l.qty}${free(l)} x ${n2(l.price)}${V.disc && num(l.disc) ? ' - ' + n2(l.disc) : ''}`, `<b>${n2(net(l))}</b>`)}</div>`).join('');
   else if (p === '80') items = `<table style="width:100%;table-layout:fixed;border-collapse:collapse"><colgroup><col style="width:42%"><col style="width:13%"><col style="width:20%"><col style="width:25%"></colgroup><thead><tr style="border-bottom:1px solid #000"><th>Item</th><th class="c">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${s.lines.map(l => { const sub = [V.mrp && num(l.mrp) ? 'MRP ' + n2(l.mrp) : '', V.disc && num(l.disc) ? 'Disc ' + n2(l.disc) : ''].filter(Boolean).join(' | ');
     return `<tr><td style="word-break:break-word"><b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td><td class="r">${n2(l.price)}</td><td class="r"><b>${n2(net(l))}</b></td></tr>${sub ? `<tr><td colspan="4" style="font-size:${FS - 1.5}px;border-bottom:1px dotted #888;padding-bottom:3px">${sub}</td></tr>` : ''}`; }).join('')}</tbody></table>`;
-  else items = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="width:5%">#</th><th>Item / Description</th><th class="c">Qty</th>${V.mrp ? '<th class="r">MRP</th>' : ''}${V.sell ? '<th class="r">Rate</th>' : ''}${V.disc ? '<th class="r">Discount</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${s.lines.map((l, i) => `<tr><td>${i + 1}</td><td style="word-break:break-word">${img(l)}<b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? n2(l.mrp) : '-'}</td>` : ''}${V.sell ? `<td class="r">${n2(l.price)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? n2(l.disc) : '-'}</td>` : ''}<td class="r"><b>${n2(net(l))}</b></td></tr>`).join('')}</tbody></table>`;
+  else items = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="width:5%">#</th><th>Item / Description</th><th class="c">Qty</th>${V.mrp ? '<th class="r">MRP</th>' : ''}${V.sell ? '<th class="r">Rate</th>' : ''}${V.disc ? '<th class="r">Discount</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${s.lines.map((l, i) => `<tr><td>${i + 1}</td><td style="word-break:break-word">${img(l)}<b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}${l.hsn ? ' • HSN ' + esc(l.hsn) : ''}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? n2(l.mrp) : '-'}</td>` : ''}${V.sell ? `<td class="r">${n2(l.price)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? n2(l.disc) : '-'}</td>` : ''}<td class="r"><b>${n2(net(l))}</b></td></tr>`).join('')}</tbody></table>`;
   const head = `<div style="text-align:center"><div style="font-size:${(th ? FS + 3 : 22) * (num(PS.nameSize) || 100) / 100}px;text-align:${PS.nameAlign || 'center'};font-weight:700;line-height:1.2">${esc(st.storeName)}</div>${PS.header && !/thank\s*you/i.test(PS.header) ? `<div>${esc(PS.header)}</div>` : ''}${st.tagline && !/thank\s*you/i.test(st.tagline) ? `<div>${esc(st.tagline)}</div>` : ''}${st.address ? `<div>${esc(st.address)}</div>` : ''}${st.phone ? `<div>Ph: ${esc(st.phone)}</div>` : ''}${st.gstin ? `<div>GSTIN: ${esc(st.gstin)}</div>` : ''}</div>`;
   const cust = `${esc(s.customerName || 'Walk-in')}${s.customerPhone ? ' (' + esc(s.customerPhone) + ')' : ''}`;
   const info = th ? `<div>Bill No: <b>${esc(s.no)}</b></div><div>Date: ${fdt(s.ts)}</div><div style="word-break:break-word">Customer: ${cust}</div>${s.customerPin ? `<div>PIN: ${esc(s.customerPin)}</div>` : ''}`
     : `<div style="display:flex;justify-content:space-between;gap:12px"><div>Bill No: <b>${esc(s.no)}</b><br>Date &amp; Time: ${fdt(s.ts)}</div><div style="text-align:right">Customer: <b>${cust}</b>${s.customerPin ? '<br>PIN: ' + esc(s.customerPin) : ''}</div></div>`;
   const pay = s.payments || {}, chg = num(s.change), paidTot = num(pay.cash) + num(pay.upi) + num(pay.card), due = num(pay.due);
   const summary = [row('Total Quantity', `${T.qty} pcs${T.free ? ' + ' + T.free + ' free' : ''}`), row('Total MRP', money(T.mrp)), num(s.billDisc) ? row('Invoice Discount', '- ' + money(s.billDisc)) : '', num(s.exchAdj) ? row('Exchange / Return adj.', '- ' + money(s.exchAdj)) : '', num(s.delivery) ? row('Delivery', money(s.delivery)) : '', ...(s.charges || []).map(x => row(esc(x.name), money(x.amt))), row('Total Discount', money(T.saved), 'font-weight:700')].join('');
-  const final = `<div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid #000;border-bottom:2px solid #000;padding:4px 0;margin:6px 0;font-size:${th ? FS + 3 : 18}px;font-weight:800"><span>FINAL PRICE</span><span>${money(s.total)}</span></div>${num(s.tax) ? row('GST included', money(s.tax), `font-size:${FS - 1}px`) : ''}`;
+  const final = `<div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid #000;border-bottom:2px solid #000;padding:4px 0;margin:6px 0;font-size:${th ? FS + 3 : 18}px;font-weight:800"><span>FINAL PRICE</span><span>${money(s.total)}</span></div>${num(s.tax) ? row('GST included', money(s.tax), `font-size:${FS - 1}px`) + gstSplit(s).map(([a, b]) => row(a, money(b), `font-size:${FS - 1.5}px;opacity:.8`)).join('') : ''}`;
   const payBlock = [num(pay.cash) ? row('Cash', money(pay.cash)) : '', num(pay.upi) ? row('PhonePe / UPI', money(pay.upi)) : '', num(pay.card) ? row('Card', money(pay.card)) : '', chg > 0 ? row('Amount Received', money(paidTot + chg)) + row('Change Returned', money(chg)) : '', row('Total Paid', money(paidTot), 'font-weight:700'), row('Due / Balance', money(due), due > 0 ? 'font-weight:800' : '')].join('');
   const saved = T.saved > 0 ? `<div style="border:2px solid #000;padding:3px 2px;text-align:center;font-size:${th ? FS + 2 : 16}px;margin:6px 0;font-weight:800">YOU SAVED ${money(T.saved)}</div>` : '';
   const foot = `<div style="text-align:center;font-size:${FS - 1}px">${esc(st.footer)}${st.footer && PS.footer ? '<br>' : ''}${esc(PS.footer)}<div style="margin-top:4px;font-weight:700">Thank you! Visit again.</div></div>`;
-  return `<div class="inv ${cls}" style="width:${W};font:${FS}px/1.4 ${FF};color:#000">${head}${hr}${info}${hr}${items}${hr}${summary}${final}${hr}${payBlock}${saved}${qrBlock(s, th)}${hr}${foot}</div>`;
+  return `<div class="inv ${cls}" style="width:${W};font:${FS}px/1.4 ${FF};color:#000">${head}${hr}${info}${hr}${items}${hr}${summary}${final}${hr}${payBlock}${saved}${qrBlock(s, th)}${bankBlock(th, FS)}${hr}${foot}</div>`;
 }
 
 A.printSale = (id, fmt) => { const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize(); printHTML(invoiceHTML(s, f), f); };
@@ -1310,7 +1322,7 @@ A.rbRows = rbRows;
 /* ---- customers ---- */
 A.custForm = fromPos => {
   modal(fromPos ? '+ Quick Add Customer' : 'New Customer', `<form onsubmit="event.preventDefault();A.custSave(${fromPos ? 1 : 0})"><div class="space-y-3"><div><label class="${LBL}">Name *</label><input id="cu_n" class="${IN}" autocomplete="off"></div><div><label class="${LBL}">Phone ${fromPos ? '*' : ''}</label><input id="cu_p" type="tel" class="${IN}"></div>
-    <div class="grid grid-cols-3 gap-3"><div class="col-span-2"><label class="${LBL}">Address</label><input id="cu_a" class="${IN}"></div><div><label class="${LBL}">Pin Code</label><input id="cu_pin" inputmode="numeric" maxlength="6" class="${IN}"></div></div></div>
+    <div class="grid grid-cols-3 gap-3"><div class="col-span-2"><label class="${LBL}">Address</label><input id="cu_a" class="${IN}"></div><div><label class="${LBL}">Pin Code</label><input id="cu_pin" inputmode="numeric" maxlength="6" class="${IN}"></div></div><div><label class="${LBL}">Customer GSTIN (only for B2B / business customers)</label><input id="cu_g" maxlength="15" class="${IN}" placeholder="optional" style="text-transform:uppercase"></div></div>
     <div class="flex justify-end gap-2 mt-4"><button type="button" class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}">${fromPos ? 'Save &amp; Select' : 'Save'}</button></div></form>`);
   setTimeout(() => { const e = $('#cu_n'); if (e) e.focus(); }, 60);
 };
@@ -1319,7 +1331,7 @@ A.custSave = fromPos => run(async () => {
   if (!name) throw new Error('Name required'); if (fromPos && !phone) throw new Error('Phone number required'); if (pin && !/^\d{6}$/.test(pin)) throw new Error('Pin code must be 6 digits');
   const ex = phone ? S.customers.find(x => x.phone && x.phone === phone) : null; let id;
   if (ex) { id = ex.id; toast('A customer with this phone already exists — selected', 'info'); }
-  else { const d = { name, phone, address: val('cu_a').trim(), pin, due: 0, createdAt: Date.now() }; id = (await addDoc(scol('customers'), d)).id; S.customers.push({ id, ...d }); toast('Customer added'); }
+  else { const d = { name, phone, address: val('cu_a').trim(), pin, gstin: val('cu_g').trim().toUpperCase(), due: 0, createdAt: Date.now() }; id = (await addDoc(scol('customers'), d)).id; S.customers.push({ id, ...d }); toast('Customer added'); }
   if (fromPos) S.pos.cust = id;
   closeModal(); if (fromPos && $('#posCart')) posRender();
 });
@@ -1509,10 +1521,10 @@ PAGES.delivery = () => {
 
 /* ===================== 14. SUPPLIERS & PURCHASE ENTRY ===================== */
 A.del = (col, id) => { if (!can('canDeleteRecords')) return toast('No permission', 'err'); if (confirm('Delete permanently?')) run(async () => { await deleteDoc(sdoc(col, id)); toast('Deleted'); }); };
-A.supForm = () => modal('New Supplier', `<div class="space-y-3"><div><label class="${LBL}">Name *</label><input id="su_n" class="${IN}"></div><div><label class="${LBL}">Phone</label><input id="su_p" class="${IN}"></div><div><label class="${LBL}">Opening balance owed ₹</label><input id="su_b" type="number" class="${IN}" value="0"></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.supSave()">Save</button></div>`);
+A.supForm = () => modal('New Supplier', `<div class="space-y-3"><div><label class="${LBL}">Name *</label><input id="su_n" class="${IN}"></div><div><label class="${LBL}">Phone</label><input id="su_p" class="${IN}"></div><div><label class="${LBL}">Opening balance owed ₹</label><input id="su_b" type="number" class="${IN}" value="0"></div><div><label class="${LBL}">Supplier GSTIN (optional — for GST purchase report)</label><input id="su_g" maxlength="15" class="${IN}" style="text-transform:uppercase"></div><div><label class="${LBL}">Supplier UPI ID (for online payment QR)</label><input id="su_u" class="${IN}" placeholder="name@bank"></div><div><label class="${LBL}">Bank details (A/C no, IFSC) — optional</label><input id="su_bk" class="${IN}"></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.supSave()">Save</button></div>`);
 A.supSave = () => run(async () => {
   const n = val('su_n').trim(); if (!n) throw new Error('Name required');
-  const d = { name: n, phone: val('su_p'), balance: num(val('su_b')), createdAt: Date.now() }, r = await addDoc(scol('suppliers'), d);
+  const d = { name: n, phone: val('su_p'), gstin: val('su_g').trim().toUpperCase(), upi: val('su_u').trim(), bank: val('su_bk').trim(), balance: num(val('su_b')), createdAt: Date.now() }, r = await addDoc(scol('suppliers'), d);
   if (!S.suppliers.find(x => x.id === r.id)) S.suppliers.push({ id: r.id, ...d });
   PE.supplier = r.id; closeModal(); toast('Supplier added'); if (S.page === 'purchase') renderPage();
 });
@@ -1575,7 +1587,7 @@ PAGES.purchase = () => {
     <div class="fs-body flex flex-col gap-2"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-2 lg:gap-0">
       <div class="flex flex-col min-h-0 bg-white rounded-xl border-2 border-emerald-300 lg:rounded-r-none lg:border-r-[5px] lg:border-r-emerald-500 relative">
         <div class="bg-gradient-to-r from-emerald-100 to-teal-100 text-emerald-800 text-center text-[11px] font-bold tracking-widest py-1 rounded-t-lg">PRODUCTS PURCHASED</div>
-        <div class="p-2 flex gap-2 items-center"><div class="relative flex-1"><input id="peQ" class="${IN}" placeholder="Scan barcode or search product name, then press Enter" value="${esc(PE.q)}" autocomplete="off" oninput="A.peQ(this.value)" onkeydown="if(event.key==='Enter')A.peScan()"><div id="peGrid" class="${PE.q.trim() ? '' : 'hidden'} absolute z-30 left-0 right-0 top-full mt-1 bg-slate-50 border rounded-xl shadow-xl p-2 space-y-1.5 max-h-[55vh] overflow-y-auto">${peResHTML()}</div></div><button class="${BP} !px-5" onclick="A.peScan()">＋ Add</button></div>
+        <div class="p-2 flex gap-2 items-center"><button class="${BP} !py-2 !px-3 text-xs" onclick="A.camScan('pur')">📷 Scan</button><div class="relative flex-1"><input id="peQ" class="${IN}" placeholder="Scan barcode or search product name, then press Enter" value="${esc(PE.q)}" autocomplete="off" oninput="A.peQ(this.value)" onkeydown="if(event.key==='Enter')A.peScan()"><div id="peGrid" class="${PE.q.trim() ? '' : 'hidden'} absolute z-30 left-0 right-0 top-full mt-1 bg-slate-50 border rounded-xl shadow-xl p-2 space-y-1.5 max-h-[55vh] overflow-y-auto">${peResHTML()}</div></div><button class="${BP} !px-5" onclick="A.peScan()">＋ Add</button></div>
         <div id="peTbl" class="px-2 pb-2 flex-1 min-h-0 flex flex-col">${peTblHTML()}</div>
       </div>
       <div id="peSide" class="min-h-0 overflow-y-auto lg:pl-3 space-y-2">${peSideHTML(c)}</div></div>
@@ -1631,8 +1643,8 @@ A.peSave = () => run(async () => {
   const used = ['cash', 'upi', 'card'].filter(k => num(P[k]) > 0), payMode = used.length > 1 ? 'Split' : used.length ? { cash: 'Cash', upi: 'UPI', card: 'Card' }[used[0]] : 'Cash';
   const old = PE.editId ? S.purchases.find(x => x.id === PE.editId) : null; if (PE.editId && (!old || !isOwner())) throw new Error('The purchase being edited cannot be updated');
   const total = c.total, paid = c.paid, b = writeBatch(db), date = PE.date || today();
-  const lines = ls.map(l => { const it = S.items.find(i => i.id === l.itemId); return { itemId: l.itemId, name: it.name, size: l.size, vlabel: vLabel(it, l.size), qty: l.qty, cost: num(l.cost), mrp: num(l.mrp), price: num(l.price) }; });
-  b.set(old ? sdoc('purchases', old.id) : doc(scol('purchases')), { supplierId: sup.id, supplierName: sup.name, billNo: PE.billNo.trim(), lines, total, paid, payMode, payments: { cash: num(P.cash), upi: num(P.upi), card: num(P.card) }, note: PE.note.trim(), date, ts: old ? old.ts : Date.now(), by: old?.by || S.user.name, ...(old ? { editedAt: Date.now() } : {}) });
+  const lines = ls.map(l => { const it = S.items.find(i => i.id === l.itemId); return { itemId: l.itemId, name: it.name, size: l.size, vlabel: vLabel(it, l.size), qty: l.qty, cost: num(l.cost), mrp: num(l.mrp), price: num(l.price), gst: num(it.gst), hsn: it.hsn || '' }; });
+  b.set(old ? sdoc('purchases', old.id) : doc(scol('purchases')), { supplierId: sup.id, supplierName: sup.name, supplierGstin: sup.gstin || '', billNo: PE.billNo.trim(), lines, total, paid, payMode, payments: { cash: num(P.cash), upi: num(P.upi), card: num(P.card) }, note: PE.note.trim(), date, ts: old ? old.ts : Date.now(), by: old?.by || S.user.name, ...(old ? { editedAt: Date.now() } : {}) });
   const agg = {}; ls.forEach(l => { const k = l.itemId + '|' + l.size; agg[k] = agg[k] || { itemId: l.itemId, size: l.size, qty: 0, cost: 0, mrp: 0, price: 0 }; agg[k].qty += l.qty; if (l.cost > 0) agg[k].cost = l.cost; if (l.mrp > 0) agg[k].mrp = l.mrp; if (l.price > 0) agg[k].price = l.price; });
   const byItem = {};
   Object.values(agg).forEach(a => { (byItem[a.itemId] = byItem[a.itemId] || []).push(a); });
@@ -1649,7 +1661,7 @@ A.peSave = () => run(async () => {
   Object.entries(bal).forEach(([id, d]) => { if (d) b.update(sdoc('suppliers', id), { balance: increment(d) }); });
   await b.commit();
   A.peRows = purRows(lines); Object.assign(PE, { editId: '', date: today(), billNo: '', lines: [], pay: { cash: 0, upi: 0, card: 0 }, note: '', q: '' });
-  modal('✅ Purchase saved', `<div class="text-center space-y-3"><div class="text-2xl font-bold text-emerald-700">${money(total)}</div><div class="text-sm text-slate-600">Stock updated • ${old ? 'Purchase updated' : 'Supplier due +' + money(total - paid)}</div><div class="flex flex-wrap gap-2 justify-center"><button class="${BP}" onclick="A.closeModal();A.pbcOpen(A.peRows)">🏷 Print Barcode Labels</button><button class="${BG}" onclick="A.closeModal()">Done</button></div></div>`);
+  modal('✅ Purchase saved', `<div class="text-center space-y-3"><div class="text-2xl font-bold text-emerald-700">${money(total)}</div><div class="text-sm text-slate-600">Stock updated • ${old ? 'Purchase updated' : 'Supplier due +' + money(total - paid)}</div><div class="flex flex-wrap gap-2 justify-center"><button class="${BP}" onclick="A.closeModal();A.pbcOpen(A.peRows)">🏷 Print Barcode Labels</button>${total - paid > 0 ? `<button class="${BGR}" onclick="A.supPayForm('${sup.id}',${Math.round((total - paid) * 100) / 100})">📲 Pay supplier now</button>` : ''}<button class="${BG}" onclick="A.closeModal()">Done</button></div></div>`);
   if (S.page === 'purchase') setTimeout(renderPage, 50);
 });
 function purRows(lines) {
@@ -1814,6 +1826,9 @@ PAGES.settings = () => {
     html: title('Store Settings & Client Handover') + linksCard() + licenseCard() + card(`<div class="grid md:grid-cols-2 gap-3">
     ${f('s_name', 'Store Name', s.storeName)}${f('s_tag', 'Tagline', s.tagline)}${f('s_addr', 'Address', s.address)}${f('s_ph', 'Phone', s.phone)}${f('s_em', 'Email', s.email)}${f('s_gst', 'GSTIN / License No.', s.gstin)}
     ${f('s_dc', 'Online Delivery Charge ₹', s.deliveryCharge, 'number')}${f('s_fd', 'Free Delivery above ₹ (0 = never)', s.freeDelivery, 'number')}${f('s_wa', 'WhatsApp number for orders (with country code)', s.whatsapp)}${f('s_ls', 'Low-stock alert threshold', s.lowStock, 'number')}${f('s_upi', 'UPI ID for the invoice QR (e.g. shop@upi) — leave empty for a plain amount QR', s.upiId)}
+    <div class="md:col-span-2 rounded-xl border-2 border-indigo-200 bg-indigo-50 p-3"><label class="${LBL}">🏪 Business type (labels, units, GST defaults &amp; categories change to match)</label><select id="s_biz" class="${IN}">${Object.entries(BIZ).map(([k, b]) => `<option value="${k}" ${bizKey() === k ? 'selected' : ''}>${b.icon} ${b.name}</option>`).join('')}</select><label class="flex items-center gap-2 text-xs mt-2"><input id="s_bizcats" type="checkbox"> Also add this business's starter categories</label></div>
+    <div class="md:col-span-2 rounded-xl border-2 border-sky-200 bg-sky-50 p-3"><div class="font-semibold text-sm mb-2">🏦 Bank details (printed on invoices &amp; sent with payment requests)</div><div class="grid md:grid-cols-2 gap-3">${f('s_bk_hold', 'Account holder name', s.bankHolder)}${f('s_bk_name', 'Bank &amp; branch', s.bankName)}${f('s_bk_acc', 'Account number', s.bankAcc)}${f('s_bk_ifsc', 'IFSC code', s.bankIfsc)}</div><label class="flex items-center gap-2 text-sm font-semibold mt-2"><input id="s_bk_show" type="checkbox" ${s.showBank ? 'checked' : ''}> Print bank details on invoices</label></div>
+    <div class="md:col-span-2 rounded-xl border-2 border-amber-200 bg-amber-50 p-3"><div class="font-semibold text-sm mb-2">↩ Online-store returns</div><div class="flex flex-wrap items-center gap-4"><label class="flex items-center gap-2 text-sm font-semibold"><input id="s_ret" type="checkbox" ${s.returnsOn ? 'checked' : ''}> Allow customers to request returns (ON / OFF)</label><label class="text-sm">Return window (days after delivery) <input id="s_retd" type="number" min="1" class="border rounded w-20 px-2 py-1" value="${num(s.returnDays) || 7}"></label></div><div class="mt-2"><label class="${LBL}">Return policy shown to customers</label><textarea id="s_retp" rows="2" class="${IN}">${esc(s.returnPolicy)}</textarea></div></div>
     <div><label class="${LBL}">Default invoice format</label><select id="s_fmt" class="${IN}">${paperOpts(s.invoiceFormat)}</select></div>
     <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="s_pk" type="checkbox" ${s.pickup ? 'checked' : ''}> Allow Store Pickup</label></div>
     <div class="md:col-span-2"><label class="${LBL}">Invoice Footer / Exchange Policy</label><textarea id="s_ft" rows="2" class="${IN}">${esc(s.footer)}</textarea></div></div>
@@ -1822,9 +1837,11 @@ PAGES.settings = () => {
   };
 };
 A.setSave = () => run(async () => {
-  const d = { storeName: val('s_name').trim() || 'My Garment Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), pickup: chk('s_pk'), footer: val('s_ft') };
+  const d = { storeName: val('s_name').trim() || 'My Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), pickup: chk('s_pk'), footer: val('s_ft'), bizType: val('s_biz') || 'garment', bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim() };
+  if (chk('s_bizcats')) d.categories = [...new Set([...(S.settings.categories || []), ...BIZ[d.bizType].cats])];
   await setDoc(sdoc('meta', 'settings'), d, { merge: true });
-  await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp });
+  await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp, returnsOn: d.returnsOn, returnDays: d.returnDays, returnPolicy: d.returnPolicy, bizType: d.bizType });
+  Object.assign(S.settings, d); applyBiz();
   toast('Settings saved & store updated');
 });
 const COLS = ['items', 'customers', 'suppliers', 'sales', 'returns', 'purchases', 'expenses', 'online_orders', 'dues_payments', 'supplier_payments', 'cash', 'stock_log', 'users'];
@@ -1902,7 +1919,7 @@ function shopGrid() {
     const from = !sel && keys.length > 1 && new Set(keys.map(k => priceOf(i, k))).size > 1;
     return `<div class="bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col"><div class="relative aspect-square bg-slate-100">${main ? `<img loading="lazy" src="${esc(main)}" class="w-full h-full object-cover" onerror="this.style.display='none'">` : '<div class="w-full h-full flex items-center justify-center text-5xl">👗</div>'}${off ? `<span class="absolute top-2 left-2 bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-full">${off}% OFF</span>` : ''}${!keys.length ? '<div class="absolute inset-0 bg-white/70 flex items-center justify-center font-bold text-slate-600">Out of stock</div>' : ''}</div>
     ${ph.length > 1 ? `<div class="flex gap-1 px-2 pt-2 overflow-x-auto">${ph.slice(0, 6).map((p, n) => `<img src="${esc(p)}" class="w-9 h-9 rounded object-cover border-2 ${n === gi ? 'border-indigo-600' : 'border-transparent'} cursor-pointer" onclick="A.shImg('${i.id}',${n})">`).join('')}</div>` : ''}
-    <div class="p-3 flex-1 flex flex-col"><div class="font-semibold text-sm leading-tight">${esc(i.name)}</div><div class="text-xs text-slate-500">${esc(i.brand)} ${i.color ? '• ' + esc(i.color) : ''}</div>
+    <div class="p-3 flex-1 flex flex-col"><div class="font-semibold text-sm leading-tight">${esc(i.name)}</div><div class="text-xs text-slate-500">${esc(i.brand)} ${i.color ? '• ' + esc(i.color) : ''}${i.unit && i.unit !== 'pcs' ? ' • per ' + esc(i.unit) : ''}</div>${i.desc ? `<div class="text-xs text-slate-600 mt-1 line-clamp-2" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(i.desc)}</div><button class="text-xs text-indigo-600 text-left font-semibold" onclick="A.shInfo('${i.id}')">More details</button>` : ''}
     <div class="mt-1">${from ? '<span class="text-xs text-slate-500">from </span>' : ''}<span class="font-bold text-indigo-700">${money(price)}</span> ${mrp > price ? `<s class="text-xs text-slate-400">${money(mrp)}</s>` : ''}</div>
     <div class="flex flex-wrap gap-1 mt-2">${keys.map(k => `<button class="sz ${sel === k ? 'sel' : ''}" onclick="A.shSize('${i.id}','${k}')">${esc(shLbl(i, k))}</button>`).join('')}</div>
     <button class="${BP} mt-auto w-full mt-3" ${keys.length ? '' : 'disabled style="opacity:.4"'} onclick="A.shAdd('${i.id}')">Add to Cart</button></div></div>`;
@@ -1912,7 +1929,7 @@ function renderShop() {
   const st = SH.st;
   if (SH.blocked) { $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="bg-white rounded-2xl shadow p-8 max-w-md text-center"><div class="text-5xl">🏬</div><h1 class="text-xl font-bold mt-3">${esc(SH.blocked.t)}</h1><p class="text-sm text-slate-500 mt-2">${esc(SH.blocked.m)}</p></div></div>`; return; }
   $('#app').innerHTML = `<div class="min-h-screen pb-16"><header class="bg-white shadow-sm sticky top-0 z-30"><div class="max-w-6xl mx-auto px-3 py-3 flex items-center gap-3"><div class="min-w-0"><div class="font-bold text-lg truncate">${esc(st.storeName)}</div><div class="text-xs text-slate-500 truncate">${esc(st.tagline || '')}</div></div>
-  <input class="${IN} flex-1 max-w-md ml-auto" placeholder="🔍 Search clothes" value="${esc(SH.q)}" oninput="A.shQ(this.value)">${waOn('otp') ? `<button class="${BG}" onclick="A.shTrack()">📦 Track</button>` : ''}<button class="${BP} relative" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div>
+  <input class="${IN} flex-1 max-w-md ml-auto" placeholder="🔍 Search products" value="${esc(SH.q)}" oninput="A.shQ(this.value)">${waOn('otp') ? `<button class="${BG}" onclick="A.shTrack()">📦 Track</button>` : ''}${st.returnsOn ? `<button class="${BG}" onclick="A.shRetForm()">↩ Return</button>` : ''}<button class="${BP} relative" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div>
   <div id="shCats" class="max-w-6xl mx-auto px-3 pb-2 flex gap-2 overflow-x-auto">${shopCats()}</div></header>
   <main class="max-w-6xl mx-auto p-3"><div id="shGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">${shopGrid()}</div></main>
   <footer class="text-center text-xs text-slate-500 py-6">${esc(st.address || '')}<br>${st.phone ? 'Call: ' + esc(st.phone) : ''}</footer></div>`;
@@ -2204,7 +2221,7 @@ A.admSave = () => run(async () => {
   autoWelcome({ id: storeId, ...store }, note === 'created' ? pw : '', note);
   modal('✅ Customer Created', summaryHTML({ id: storeId, ...store }, note === 'created' ? pw : '', note));
 });
-const shareText = (s, pw, note) => ['*Garment Store ERP — Account Ready* ✅', 'Store: ' + s.storeName, 'License ID: ' + s.licenseId, 'Login Email: ' + s.ownerEmail, pw ? 'Password: ' + pw : (note === 'existing' ? 'Password: (use your existing password)' : null), 'Login Link: ' + base(), 'Online Store Link: ' + storeLink(s.id), 'Plan: ' + s.planName, 'Start Date: ' + s.startDate, 'Valid Till: ' + s.expiryDate, num(s.amount) ? 'Amount: ' + money(s.amount) + ' (' + (s.paymentStatus || '-') + ')' : null].filter(Boolean).join('\n');
+const shareText = (s, pw, note) => ['*Rak Book — Account Ready* ✅', 'Store: ' + s.storeName, 'License ID: ' + s.licenseId, 'Login Email: ' + s.ownerEmail, pw ? 'Password: ' + pw : (note === 'existing' ? 'Password: (use your existing password)' : null), 'Login Link: ' + base(), 'Online Store Link: ' + storeLink(s.id), 'Plan: ' + s.planName, 'Start Date: ' + s.startDate, 'Valid Till: ' + s.expiryDate, num(s.amount) ? 'Amount: ' + money(s.amount) + ' (' + (s.paymentStatus || '-') + ')' : null].filter(Boolean).join('\n');
 function summaryHTML(s, pw, note) {
   const rows = [['License ID', s.licenseId], ['Login Email', s.ownerEmail], ...(pw ? [['Login Password (shown only now)', pw]] : []), ['Online Store Link', storeLink(s.id)], ['Valid Till (' + s.planName + ')', s.expiryDate]], txt = shareText(s, pw, note);
   return `<div class="space-y-2"><div class="text-center"><div class="font-bold text-lg">${esc(s.storeName)}</div><div class="text-sm text-slate-500">${esc(s.ownerName)} • ${esc(s.phoneNumber)}</div></div>
@@ -2353,7 +2370,7 @@ A.shTrackGo = () => run(async () => {
   if (!r.customToken) throw new Error('Mobile verified, but the server did not return an access token for order tracking');
   await signInWithCustomToken(auth, r.customToken);
   const s = await getDocs(query(scol('online_orders'), where('buyerPhone', '==', p10))), l = s.docs.map(d => d.data()).sort((a, b) => num(b.ts) - num(a.ts));
-  $('#tr_res').innerHTML = l.map(o => `<div class="border rounded-lg p-2 text-sm"><div class="flex justify-between"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)}</div></div>`).join('') || '<div class="text-slate-400 text-center">No orders found for this number</div>';
+  $('#tr_res').innerHTML = l.map(o => `<div class="border rounded-lg p-2 text-sm"><div class="flex justify-between"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)}</div>${retOk(o) ? `<button class="${BG} mt-1 !py-1" onclick="A.shRetForm('${esc(o.no)}','${esc(p10)}')">↩ Request return</button>` : ''}</div>`).join('') || '<div class="text-slate-400 text-center">No orders found for this number</div>';
 });
 
 /* ===================== SUBSCRIPTION PLANS PAGE ===================== */
@@ -2598,7 +2615,7 @@ function posMetaHTML() {
 }
 A.posMeta = (k, v) => { S.pos[k] = k === 'memo' ? v : (v === today() ? '' : v); if (k === 'date') { const m = $('#posMeta'); if (m) m.innerHTML = posMetaHTML(); } };
 /* stock available to this bill = current stock + what the bill being edited had already taken */
-const availStock = (itemId, key) => num(S.items.find(x => x.id === itemId)?.sizeStock?.[key]) + num(S.pos.orig?.[itemId + '|' + key]);
+const availStock = (itemId, key) => S.items.find(x => x.id === itemId)?.noStock ? 99999 : num(S.items.find(x => x.id === itemId)?.sizeStock?.[key]) + num(S.pos.orig?.[itemId + '|' + key]);
 
 /* ---------- Sales / Bills: edit & delete ---------- */
 const hasReturns = id => S.returns.some(r => r.saleId === id);
@@ -2953,6 +2970,332 @@ A.ioCommit = () => run(async () => {
   closeModal(); toast(ops.length + ' record(s) imported'); renderPage();
 });
 
+/* =====================================================================
+   RAK BOOK — UPDATE 3
+   multi-business • camera scan • HSN / alt names • GST reports • bank details • online pay QR (customer + supplier)
+   • complaint form • online-store returns
+   ===================================================================== */
+const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28];
+const UNITS = ['pcs', 'kg', 'g', 'ltr', 'ml', 'pack', 'box', 'dozen', 'pair', 'set', 'plate', 'portion', 'mtr'];
+const BIZ = {
+  garment: { name: 'Garment / Clothing', icon: '👕', inv: '👕 Inventory', item: 'Garment', unit: 'pcs', gst: 5, sizeLbl: 'Stock by size', free: 'Free Size', all: true, cats: ['Men', 'Women', 'Kids', 'Saree', 'T-Shirt', 'Shirt', 'Jeans', 'Kurti'] },
+  grocery: { name: 'Grocery / Kirana (মুদিখানা)', icon: '🛒', inv: '🛒 Products', item: 'Product', unit: 'pcs', gst: 5, sizeLbl: 'Stock quantity', free: 'Std', cats: ['Rice & Atta', 'Dal & Pulses', 'Oil & Ghee', 'Spices', 'Snacks', 'Biscuits', 'Beverages', 'Dairy', 'Soap & Detergent', 'Personal Care'] },
+  jewellery: { name: 'Imitation Jewellery', icon: '💍', inv: '💍 Jewellery', item: 'Jewellery item', unit: 'pcs', gst: 3, sizeLbl: 'Stock quantity', free: 'Std', cats: ['Necklace', 'Earrings', 'Bangles', 'Rings', 'Bridal Set', 'Anklet', 'Hair Accessories'] },
+  cosmetics: { name: 'Cosmetics & Beauty', icon: '💄', inv: '💄 Products', item: 'Product', unit: 'pcs', gst: 18, sizeLbl: 'Stock quantity', free: 'Std', cats: ['Skin Care', 'Makeup', 'Hair Care', 'Perfume', 'Nail', 'Bath & Body'] },
+  gift: { name: 'Gift Shop', icon: '🎁', inv: '🎁 Products', item: 'Gift item', unit: 'pcs', gst: 18, sizeLbl: 'Stock quantity', free: 'Std', cats: ['Toys', 'Showpieces', 'Greeting Cards', 'Hampers', 'Stationery', 'Home Decor'] },
+  restaurant: { name: 'Restaurant / Café', icon: '🍽', inv: '🍽 Menu', item: 'Menu item', unit: 'plate', gst: 5, sizeLbl: 'Stock quantity (ignored if stock is not tracked)', free: 'Full', noStock: true, cats: ['Starters', 'Main Course', 'Breads', 'Rice & Biryani', 'Chinese', 'Beverages', 'Desserts'] },
+  general: { name: 'General / Other retail', icon: '🏬', inv: '📦 Inventory', item: 'Product', unit: 'pcs', gst: 18, sizeLbl: 'Stock quantity', free: 'Std', cats: [] }
+};
+const bizKey = () => { const k = (S.settings && S.settings.bizType) || (typeof SH !== 'undefined' && SH.st && SH.st.bizType) || 'garment'; return BIZ[k] ? k : 'garment'; };
+const bizOf = () => BIZ[bizKey()];
+const bizSizes = () => bizOf().all ? SIZES : ['FREE'];
+function applyBiz() {
+  const n = NAV.find(x => x.id === 'inventory'); if (n && n.label !== bizOf().inv) { n.label = bizOf().inv; const nv = $('#side nav'); if (nv && S.user && !S.user.isDelivery) { nv.innerHTML = navHTML(navAllowed()); updateBadges(); } }
+}
+const gstSplit = s => {
+  const t = num(s.tax); if (!t) return [];
+  const a = String(S.settings.gstin || '').slice(0, 2), b = String(s.customerGstin || '').slice(0, 2), inter = /^\d\d$/.test(a) && /^\d\d$/.test(b) && a !== b;
+  return inter ? [['IGST', r2(t)]] : [['CGST', r2(t / 2)], ['SGST', r2(t / 2)]];
+};
+const bankLines = () => { const s = S.settings || {}; if (!s.showBank) return []; return [s.bankHolder && 'A/C Name: ' + s.bankHolder, s.bankName && 'Bank: ' + s.bankName, s.bankAcc && 'A/C No: ' + s.bankAcc, s.bankIfsc && 'IFSC: ' + s.bankIfsc, s.upiId && 'UPI: ' + s.upiId].filter(Boolean); };
+const bankBlock = (th, FS) => { const L = bankLines(); return L.length ? `<div style="margin-top:6px;font-size:${FS - 1}px;border-top:1px dashed #000;padding-top:4px"><b>Bank Details</b>${L.map(x => `<div>${esc(x)}</div>`).join('')}</div>` : ''; };
+const bankText = () => { const s = S.settings || {}; return [s.bankHolder && 'A/C Name: ' + s.bankHolder, s.bankName && 'Bank: ' + s.bankName, s.bankAcc && 'A/C No: ' + s.bankAcc, s.bankIfsc && 'IFSC: ' + s.bankIfsc].filter(Boolean).join('\n'); };
+const retOk = o => { const d = num(SH.st.returnDays) || 7; return !!SH.st.returnsOn && o.status === 'Delivered' && Date.now() - num(o.deliveredAt || o.ts) <= d * 864e5; };
+
+/* ---------- UPI link + QR ---------- */
+const upiLink = (pa, pn, am, tn) => `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn || '')}&am=${num(am).toFixed(2)}&cu=INR&tn=${encodeURIComponent(tn || '')}`;
+function qrImg(text, px = 250) {
+  try { if (typeof qrcode === 'undefined') return ''; const q = qrcode(0, 'M'); q.addData(text); q.make(); return `<img alt="QR" style="width:${px}px;height:${px}px;max-width:100%;image-rendering:pixelated;margin:0 auto;display:block" src="${q.createDataURL(8, 16)}">`; } catch (e) { console.error(e); return ''; }
+}
+
+/* ---------- camera barcode scanner (mobile) ---------- */
+const CAM = { on: false, stream: null, timer: 0, zx: null, last: '', lastTs: 0, ctx: '' };
+function camBeep() { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 900; g.gain.value = .08; o.start(); setTimeout(() => { o.stop(); a.close(); }, 110); } catch (e) { } try { navigator.vibrate && navigator.vibrate(50); } catch (e) { } }
+A.camStop = () => {
+  CAM.on = false; clearInterval(CAM.timer); CAM.timer = 0;
+  try { CAM.zx && CAM.zx.reset(); } catch (e) { } CAM.zx = null;
+  try { CAM.stream && CAM.stream.getTracks().forEach(t => t.stop()); } catch (e) { } CAM.stream = null;
+  const o = $('#camOv'); if (o) o.remove();
+};
+const findByCode = code => {
+  const c = String(code || '').trim().toLowerCase(); if (!c) return null;
+  for (const x of S.items) { if ((x.sku || '').toLowerCase() === c) return x; if (variantsOf(x).some(v => (v.barcode || '').toLowerCase() === c)) return x; }
+  return null;
+};
+function camOnCode(raw) {
+  const code = String(raw || '').trim(); if (!code || !CAM.on) return;
+  if ($('#modal')) return;                                              // a size / variant picker is open — wait
+  if (code === CAM.last && Date.now() - CAM.lastTs < 2500) return;     // same label still in front of the camera
+  CAM.last = code; CAM.lastTs = Date.now();
+  const msg = $('#camMsg'), hit = findByCode(code);
+  if (!hit) { toast('Barcode ' + code + ' not found in inventory', 'err'); if (msg) msg.textContent = '❌ ' + code + ' — not found'; return; }
+  camBeep(); if (msg) msg.textContent = '✅ ' + hit.name;
+  if (CAM.ctx === 'pur') { PE.q = code; const q = $('#peQ'); if (q) q.value = code; A.peScan(); }
+  else A.posScan(code);
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();    // keep the phone keyboard closed
+}
+A.camScan = async ctx => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('Camera is not available — open the app over https in Chrome / Safari', 'err');
+  A.camStop(); CAM.ctx = ctx; CAM.last = ''; CAM.on = true;
+  const ov = document.createElement('div'); ov.id = 'camOv'; ov.className = 'fixed left-0 right-0 top-0 z-[45] bg-black shadow-2xl';
+  ov.innerHTML = `<div class="relative max-w-xl mx-auto"><video id="camV" playsinline muted autoplay class="w-full" style="height:34vh;object-fit:cover"></video><div class="absolute inset-0 pointer-events-none flex items-center justify-center"><div style="width:72%;height:44%;border:3px solid #22c55e;border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.35)"></div></div>
+    <div class="absolute top-1 left-2 right-2 flex justify-between items-center text-white text-xs gap-2"><span id="camMsg" class="bg-black/60 rounded px-2 py-1 truncate">📷 Point at a barcode — it is added automatically</span><div class="flex gap-1 shrink-0"><button id="camT" class="bg-white/25 rounded px-2 py-1">🔦</button><button class="bg-red-600 rounded px-3 py-1 font-bold" onclick="A.camStop()">✕ Close</button></div></div></div>`;
+  document.body.appendChild(ov);
+  const v = $('#camV'), FM = ['ean_13', 'ean_8', 'code_128', 'code_39', 'code_93', 'upc_a', 'upc_e', 'itf', 'codabar', 'qr_code'];
+  try {
+    let det = null;
+    if ('BarcodeDetector' in window) { try { const sup = await BarcodeDetector.getSupportedFormats(); det = new BarcodeDetector({ formats: FM.filter(f => sup.includes(f)) }); } catch (e) { det = null; } }
+    if (det) {
+      CAM.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      v.srcObject = CAM.stream; await v.play();
+      CAM.timer = setInterval(async () => {
+        if (!CAM.on) return; if (S.page !== 'pos' && S.page !== 'purchase') return A.camStop();
+        if (v.readyState < 2 || $('#modal')) return;
+        try { const r = await det.detect(v); if (r && r.length) camOnCode(r[0].rawValue); } catch (e) { }
+      }, 250);
+    } else {                                                            // iPhone / older browsers: ZXing fallback
+      if (!window.ZXing) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js'; sc.onload = ok; sc.onerror = () => no(new Error('Scanner library could not load (check internet)')); document.head.appendChild(sc); });
+      CAM.zx = new ZXing.BrowserMultiFormatReader();
+      await CAM.zx.decodeFromConstraints({ video: { facingMode: { ideal: 'environment' } }, audio: false }, v, r => { if (r) camOnCode(r.getText()); });
+      CAM.stream = v.srcObject;
+    }
+    const tb = $('#camT'); if (tb) tb.onclick = async () => { try { const t = CAM.stream.getVideoTracks()[0]; CAM.torch = !CAM.torch; await t.applyConstraints({ advanced: [{ torch: CAM.torch }] }); } catch (e) { toast('Torch not supported on this phone', 'info'); } };
+  } catch (e) {
+    console.error(e); A.camStop();
+    toast(/denied|permission|NotAllowed/i.test(String(e && (e.name + e.message))) ? 'Camera permission denied — allow camera for this site' : 'Camera error: ' + (e.message || e), 'err');
+  }
+};
+
+/* ---------- Online payment QR (customer) ---------- */
+A.onlinePay = () => {
+  if (!can('canCreateBill')) return toast('No permission to bill', 'err');
+  const c = posCalc(), p = S.pos; if (!c.lines.length) return toast('Cart is empty', 'err');
+  const st = S.settings, upi = String(st.upiId || '').trim();
+  if (!upi) return toast('First enter your UPI ID in Store Settings', 'err');
+  const other = p.payMode === 'Multi' ? num(p.pay.cash) + num(p.pay.card) : 0, amt = Math.max(0, r2(c.total - other));
+  if (amt <= 0) return toast('Nothing left to collect online', 'info');
+  const cust = S.customers.find(x => x.id === p.cust), ph = p.waPhone || cust?.phone || '';
+  const link = upiLink(upi, st.storeName, amt, 'Bill ' + (p.memo || 'POS'));
+  modal('📲 Online Payment', `<div class="text-center space-y-2">
+    <div class="text-sm text-slate-500">Customer scans with any UPI app (PhonePe / GPay / Paytm)</div>
+    <div class="text-4xl font-extrabold text-emerald-700">${money(amt)}</div>
+    <div class="bg-white border-4 border-indigo-200 rounded-2xl p-3 inline-block">${qrImg(link, 250) || '<div class="p-6 text-red-600">QR library not loaded</div>'}</div>
+    <div class="text-xs text-slate-500">Pay to: <b>${esc(upi)}</b> • ${esc(st.storeName)} • ${c.qty} item(s)</div>
+    <div class="text-left"><label class="${LBL}">Customer WhatsApp number (for the invoice)</label><input id="op_ph" type="tel" class="${IN}" placeholder="10-digit mobile" value="${esc(ph)}"></div>
+    <button class="${BGR} w-full py-3 text-base" onclick="A.opPaid(${amt})">✅ Payment received — Save bill &amp; make invoice</button>
+    <button class="${BG} w-full" onclick="A.opWa(${amt})">💬 Send payment request on WhatsApp</button>
+    <button class="${BG} w-full" onclick="A.closeModal()">Cancel</button></div>`);
+};
+A.opPaid = amt => {
+  const ph = val('op_ph').trim(); if (ph) S.pos.waPhone = ph;
+  S.pos.payMode = 'Multi'; S.pos.pay.upi = amt; closeModal(); A.posCheckout();                 // invoice preview + WhatsApp button open right after saving
+};
+A.opWa = amt => {
+  const ph = val('op_ph').trim(); if (ph.replace(/\D/g, '').length < 10) return toast('Enter the customer WhatsApp number', 'err');
+  S.pos.waPhone = ph; const st = S.settings, c = posCalc();
+  const text = [`🧾 *${st.storeName}* — Payment Request`, 'Amount to pay: *' + money(amt) + '*', `Items: ${c.qty} pcs`, '', 'Pay by UPI: ' + st.upiId, bankText() || null, '', 'Pay link: ' + upiLink(st.upiId, st.storeName, amt, 'Bill'), '', 'Thank you 🙏'].filter(x => x !== null).join('\n');
+  window.open(wa(ph, text), '_blank');
+};
+
+/* ---------- Supplier payment: QR + WhatsApp advice ---------- */
+A.supEdit = id => {
+  const s = S.suppliers.find(x => x.id === id); if (!s) return;
+  modal('✏️ Supplier details', `<div class="space-y-3"><div><label class="${LBL}">Name</label><input id="se_n" class="${IN}" value="${esc(s.name)}"></div><div><label class="${LBL}">Phone / WhatsApp</label><input id="se_p" class="${IN}" value="${esc(s.phone)}"></div><div><label class="${LBL}">GSTIN</label><input id="se_g" maxlength="15" class="${IN}" value="${esc(s.gstin)}" style="text-transform:uppercase"></div><div><label class="${LBL}">UPI ID</label><input id="se_u" class="${IN}" value="${esc(s.upi)}"></div><div><label class="${LBL}">Bank details</label><input id="se_b" class="${IN}" value="${esc(s.bank)}"></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.supEditSave('${id}')">Save</button></div>`);
+};
+A.supEditSave = id => run(async () => {
+  const n = val('se_n').trim(); if (!n) throw new Error('Name required');
+  await updateDoc(sdoc('suppliers', id), { name: n, phone: val('se_p').trim(), gstin: val('se_g').trim().toUpperCase(), upi: val('se_u').trim(), bank: val('se_b').trim() });
+  const s = S.suppliers.find(x => x.id === id); if (s) Object.assign(s, { name: n, phone: val('se_p').trim(), gstin: val('se_g').trim().toUpperCase(), upi: val('se_u').trim(), bank: val('se_b').trim() });
+  closeModal(); toast('Supplier updated');
+});
+A.supPayForm = (sid, amt) => {
+  const s = S.suppliers.find(x => x.id === sid); if (!s) return;
+  modal('Pay Supplier — ' + esc(s.name), `<div class="space-y-3"><div class="text-sm">We owe: <b class="text-red-600">${money(s.balance)}</b>${s.upi ? ` • UPI: <b>${esc(s.upi)}</b>` : ''}</div>
+    <div><label class="${LBL}">Amount ₹</label><input id="sp_a" type="number" class="${IN}" value="${amt || ''}"></div>
+    <div><label class="${LBL}">Mode</label><select id="sp_m" class="${IN}"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option></select></div>
+    <div><label class="${LBL}">Reference / UTR (optional)</label><input id="sp_r" class="${IN}"></div>
+    <div class="flex flex-wrap gap-2"><button class="${BGR}" onclick="A.supQR('${sid}')">📲 Online Pay (QR)</button><button class="${BG}" onclick="A.supWa('${sid}')">💬 WhatsApp advice</button><button class="${BG}" onclick="A.supEdit('${sid}')">✏️ UPI / GSTIN</button></div></div>
+    <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.supPaySave('${sid}')">Save</button></div>`);
+};
+const SPQ = {};
+async function supPayCore(sid, a, mode, ref) {
+  if (!can('canViewSuppliers')) throw new Error('No permission');
+  a = r2(num(a)); if (a <= 0) throw new Error('Enter amount');
+  const s = S.suppliers.find(x => x.id === sid), b = writeBatch(db);
+  b.set(doc(scol('supplier_payments')), { supplierId: sid, amount: a, mode, ref: ref || '', date: today(), ts: Date.now() }); b.update(sdoc('suppliers', sid), { balance: increment(-a) }); await b.commit();
+  const left = r2(num(s?.balance) - a); closeModal();
+  modal('✅ Payment recorded', `<div class="text-center space-y-3"><div class="text-3xl font-bold text-emerald-700">${money(a)}</div><div class="text-sm text-slate-600">${esc(s?.name || '')} • ${esc(mode)}${ref ? ' • Ref ' + esc(ref) : ''}<br>Balance now: ${money(left)}</div><button class="${BGR}" onclick="A.supAdvice('${sid}',${a},'${esc(mode)}','${esc(ref || '').replace(/'/g, '')}',${left})">💬 Send payment advice on WhatsApp</button><div><button class="${BG}" onclick="A.closeModal()">Done</button></div></div>`);
+}
+A.supPaySave = sid => run(() => supPayCore(sid, val('sp_a'), val('sp_m'), val('sp_r').trim()));
+A.supAdvice = (sid, a, mode, ref, left) => {
+  const s = S.suppliers.find(x => x.id === sid), st = S.settings; if (!s || String(s.phone || '').replace(/\D/g, '').length < 10) return toast('Supplier has no WhatsApp number — add it in ✏️ Supplier details', 'err');
+  const text = [`🧾 *${st.storeName}* — Payment Voucher`, 'To: ' + s.name, 'Date: ' + fdt(Date.now()), 'Amount paid: *' + money(a) + '*', 'Mode: ' + mode, ref ? 'Ref / UTR: ' + ref : null, 'Balance after payment: ' + money(left), '', 'Thank you 🙏'].filter(x => x !== null).join('\n');
+  window.open(wa(s.phone, text), '_blank');
+};
+A.supWa = sid => { const s = S.suppliers.find(x => x.id === sid), a = num(val('sp_a')); if (a <= 0) return toast('Enter the amount first', 'err'); A.supAdvice(sid, a, val('sp_m'), val('sp_r').trim(), r2(num(s?.balance) - a)); };
+A.supQR = sid => {
+  const s = S.suppliers.find(x => x.id === sid), a = r2(num(val('sp_a'))); if (a <= 0) return toast('Enter the amount first', 'err');
+  if (!s.upi) { toast('Add this supplier’s UPI ID first', 'info'); return A.supEdit(sid); }
+  Object.assign(SPQ, { sid, a, ref: val('sp_r').trim() });
+  modal('📲 Pay ' + esc(s.name), `<div class="text-center space-y-2"><div class="text-4xl font-extrabold text-emerald-700">${money(a)}</div><div class="bg-white border-4 border-emerald-200 rounded-2xl p-3 inline-block">${qrImg(upiLink(s.upi, s.name, a, 'Payment ' + S.settings.storeName), 250)}</div><div class="text-xs text-slate-500">Scan with your UPI app • pays <b>${esc(s.upi)}</b></div><label class="${LBL} text-left">UTR / reference after paying (optional)</label><input id="sq_r" class="${IN}" value="${esc(SPQ.ref)}"><button class="${BGR} w-full py-3" onclick="A.supQRDone()">✅ Paid — Save payment</button><button class="${BG} w-full" onclick="A.supPayForm('${sid}',${a})">← Back</button></div>`);
+};
+A.supQRDone = () => run(() => supPayCore(SPQ.sid, SPQ.a, 'UPI', val('sq_r').trim()));
+
+/* ---------- Complaint form ---------- */
+A.complaintForm = () => {
+  const st = S.settings || {};
+  modal('😟 Complaint / Problem', `<div class="space-y-3"><div class="rounded-xl bg-gradient-to-r from-indigo-500 to-rose-500 text-white p-3 text-sm">আপনার সমস্যাটা লিখুন — আমরা WhatsApp-এ দেখে দ্রুত সমাধান করব। 💬</div>
+    <div><label class="${LBL}">Shop name *</label><input id="cp_s" class="${IN}" value="${esc(st.storeName || '')}"></div>
+    <div><label class="${LBL}">Registered phone number *</label><input id="cp_p" type="tel" class="${IN}" value="${esc(st.phone || '')}"></div>
+    <div><label class="${LBL}">Problem type</label><select id="cp_k" class="${IN}"><option>Billing / POS</option><option>Inventory / Stock</option><option>Online store / Orders</option><option>GST / Reports</option><option>Printing / Barcode</option><option>Subscription / Payment</option><option>Other</option></select></div>
+    <div><label class="${LBL}">Complaint / problem *</label><textarea id="cp_t" rows="4" class="${IN}" placeholder="What went wrong? (সমস্যাটা বিস্তারিত লিখুন)"></textarea></div></div>
+    <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BGR}" onclick="A.complaintSend()">💬 Send on WhatsApp</button></div>`);
+};
+A.complaintSend = () => {
+  const shop = val('cp_s').trim(), ph = val('cp_p').trim(), t = val('cp_t').trim();
+  if (!shop || ph.replace(/\D/g, '').length < 10) return toast('Enter the shop name and the registered phone number', 'err');
+  if (t.length < 5) return toast('Please write your complaint', 'err');
+  const w = PAYMENT.supportWhatsapp; if (!w) return toast('Support WhatsApp number is not set', 'err');
+  const msg = ['😟 *Complaint*', 'Shop: ' + shop, 'Registered phone: ' + ph, 'Store ID: ' + (SID || '-'), 'Type: ' + val('cp_k'), 'User: ' + (S.user?.name || '-'), '', 'Problem:', t].join('\n');
+  window.open(wa(w, msg), '_blank'); closeModal();
+};
+
+/* ---------- online store: product details + return request ---------- */
+A.shInfo = id => {
+  const i = SH.items.find(x => x.id === id); if (!i) return; const ph = shPhotos(i);
+  modal(esc(i.name), `<div class="space-y-3">${ph.length ? `<div class="flex gap-2 overflow-x-auto">${ph.map(p => `<img src="${esc(p)}" class="h-40 rounded-lg object-cover">`).join('')}</div>` : ''}<div class="text-sm text-slate-500">${esc(i.brand)} ${i.color ? '• ' + esc(i.color) : ''}</div><div class="whitespace-pre-line text-sm">${esc(i.desc || 'No description')}</div>${SH.st.returnsOn ? `<div class="text-xs bg-amber-50 border border-amber-200 rounded-lg p-2">↩ Returns accepted within ${num(SH.st.returnDays) || 7} days of delivery.${SH.st.returnPolicy ? '<br>' + esc(SH.st.returnPolicy) : ''}</div>` : ''}</div>`);
+};
+A.shRetForm = (no, ph) => {
+  const d = num(SH.st.returnDays) || 7; let saved = {}; try { saved = JSON.parse(localStorage.getItem('shopCust') || '{}'); } catch (e) { }
+  modal('↩ Return request', `<div class="space-y-3"><div class="text-xs bg-amber-50 border border-amber-200 rounded-lg p-2">Returns are accepted within ${d} days of delivery.${SH.st.returnPolicy ? '<br>' + esc(SH.st.returnPolicy) : ''}</div>
+    <div><label class="${LBL}">Order number *</label><input id="rr_o" class="${IN}" value="${esc(no || '')}" placeholder="e.g. ON261217-AB12"></div>
+    <div><label class="${LBL}">Your name</label><input id="rr_n" class="${IN}" value="${esc(saved.n)}"></div>
+    <div><label class="${LBL}">Mobile number used for the order *</label><input id="rr_p" type="tel" class="${IN}" value="${esc(ph || saved.p)}"></div>
+    <div><label class="${LBL}">Which product(s) do you want to return? *</label><textarea id="rr_i" rows="2" class="${IN}"></textarea></div>
+    <div><label class="${LBL}">Reason</label><select id="rr_r" class="${IN}"><option>Size / fit problem</option><option>Damaged / defective</option><option>Wrong item received</option><option>Not as described</option><option>Changed my mind</option><option>Other</option></select></div>
+    <div><label class="${LBL}">More details (optional)</label><input id="rr_t" class="${IN}"></div>
+    <button class="${BGR} w-full py-3" onclick="A.shRetSend()">Submit return request</button></div>`);
+};
+A.shRetSend = () => run(async () => {
+  const no = val('rr_o').trim(), p10 = val('rr_p').replace(/\D/g, '').slice(-10), items = val('rr_i').trim();
+  if (!no) throw new Error('Enter your order number'); if (p10.length < 10) throw new Error('Enter the mobile number used for the order'); if (items.length < 3) throw new Error('Write which product(s) you want to return');
+  const rec = { orderNo: no, phone: p10, buyerPhone: p10, name: val('rr_n').trim().slice(0, 80), items: items.slice(0, 500), reason: val('rr_r'), note: val('rr_t').trim().slice(0, 500), status: 'Requested', ts: Date.now(), date: today(), storeId: SID };
+  await addDoc(scol('return_requests'), rec);
+  const msg = `↩ Return request\nOrder: ${no}\nName: ${rec.name}\nMobile: ${p10}\nItems: ${items}\nReason: ${rec.reason}${rec.note ? '\n' + rec.note : ''}`;
+  modal('✅ Request sent', `<div class="text-center space-y-3"><div class="text-5xl">↩</div><div>Your return request for <b>${esc(no)}</b> has been sent. The shop will contact you shortly.</div>${SH.st.whatsapp ? `<a class="${BGR} inline-block" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}?text=${encodeURIComponent(msg)}">Also tell the shop on WhatsApp</a>` : ''}<div><button class="${BG}" onclick="A.closeModal()">Close</button></div></div>`);
+});
+
+/* ---------- owner: online return requests ---------- */
+const RR_COL = { Requested: 'bg-amber-100 text-amber-700', Approved: 'bg-emerald-100 text-emerald-700', Rejected: 'bg-red-100 text-red-700', Refunded: 'bg-sky-100 text-sky-700' };
+A.retToggle = () => run(async () => {
+  if (!isOwner()) throw new Error('Only the owner can change this'); const on = !S.settings.returnsOn;
+  await setDoc(sdoc('meta', 'settings'), { returnsOn: on }, { merge: true }); await setDoc(sdoc('store_public', 'settings'), { returnsOn: on, returnDays: num(S.settings.returnDays) || 7, returnPolicy: S.settings.returnPolicy || '' }, { merge: true });
+  S.settings.returnsOn = on; renderPage(); toast('Online returns ' + (on ? 'ON' : 'OFF'));
+});
+A.retReqSet = (id, status) => run(async () => {
+  if (!can('canManageOrders')) throw new Error('No permission'); const note = status === 'Rejected' || status === 'Approved' ? (prompt('Message / note for the customer (optional):') || '') : '';
+  await updateDoc(sdoc('return_requests', id), { status, staffNote: note, updatedAt: Date.now(), updatedBy: S.user.name }); toast('Marked ' + status);
+});
+A.retReqWa = id => {
+  const r = S.retReqs.find(x => x.id === id); if (!r) return;
+  const t = `*${S.settings.storeName}*\nHello ${r.name || ''}, regarding your return request for order ${r.orderNo}: *${r.status}*${r.staffNote ? '\n' + r.staffNote : ''}${r.status === 'Approved' ? '\nPlease keep the product ready — we will arrange the pickup / tell you where to bring it.' : ''}`;
+  window.open(wa(r.phone, t), '_blank');
+};
+A.retReqDel = id => { if (isOwner() && confirm('Delete this request?')) run(async () => { await deleteDoc(sdoc('return_requests', id)); toast('Deleted'); }); };
+PAGES.retreq = () => {
+  const l = [...S.retReqs].sort((a, b) => num(b.ts) - num(a.ts)), on = !!S.settings.returnsOn;
+  const rows = l.map(r => { const o = S.orders.find(o => String(o.no).toLowerCase() === String(r.orderNo).toLowerCase() && String(o.buyerPhone || '').slice(-10) === String(r.phone).slice(-10));
+    return `<tr><td class="whitespace-nowrap">${fdt(r.ts)}</td><td><b>${esc(r.orderNo)}</b>${o ? `<div class="text-xs text-emerald-600">✔ order found • ${money(o.total)} • ${esc(o.status)}</div>` : '<div class="text-xs text-red-500">order not matched — check</div>'}</td><td>${esc(r.name)}<div class="text-xs text-slate-500">${esc(r.phone)}</div></td><td class="text-sm">${esc(r.items)}<div class="text-xs text-slate-500">${esc(r.reason)}${r.note ? ' — ' + esc(r.note) : ''}</div></td><td><span class="chip ${RR_COL[r.status] || 'bg-slate-100'}">${esc(r.status)}</span>${r.staffNote ? `<div class="text-xs text-slate-500">${esc(r.staffNote)}</div>` : ''}</td>
+    <td class="whitespace-nowrap">${can('canManageOrders') ? `${r.status === 'Requested' ? `<button class="${BGR} !py-1" onclick="A.retReqSet('${r.id}','Approved')">Approve</button> <button class="${BR} !py-1" onclick="A.retReqSet('${r.id}','Rejected')">Reject</button> ` : ''}${r.status === 'Approved' ? `<button class="${BG} !py-1" onclick="A.retReqSet('${r.id}','Refunded')">Mark refunded</button> ` : ''}` : ''}<button class="${BG} !py-1" onclick="A.retReqWa('${r.id}')">💬</button>${isOwner() ? ` <button class="${BR} !py-1" onclick="A.retReqDel('${r.id}')">🗑</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="6" class="text-center py-8 text-slate-400">No return requests yet</td></tr>';
+  return { html: title('↩ Online Returns', isOwner() ? `<button class="${on ? BGR : BR}" onclick="A.retToggle()">${on ? '✅ Returns: ON' : '⛔ Returns: OFF'} — tap to switch</button>` : `<span class="chip ${on ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}">Returns ${on ? 'ON' : 'OFF'}</span>`) +
+    card(`<p class="text-xs text-slate-500 mb-3">Customers send a request from the online store (↩ Return button). After you approve, take the product back, then use the Sales Return screen in POS to refund / restock. Return window: ${num(S.settings.returnDays) || 7} days (change in Store Settings).</p><div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Order</th><th>Customer</th><th>Return</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`) };
+};
+
+/* =====================================================================
+   GST REPORTS
+   ===================================================================== */
+const GS = { tab: 'sum', from: today().slice(0, 8) + '01', to: today(), purIncl: true };
+const GST_TABS = [['sum', 'GSTR-3B Summary'], ['reg', 'Sales Register'], ['b2b', 'B2B (GSTR-1)'], ['b2c', 'B2C Rate-wise'], ['hsn', 'HSN Summary'], ['cn', 'Credit Notes'], ['pur', 'Purchases / ITC']];
+const gstInter = g => { const a = String(S.settings.gstin || '').slice(0, 2), b = String(g || '').slice(0, 2); return /^\d\d$/.test(a) && /^\d\d$/.test(b) && a !== b; };
+const saleLineNet = l => l.net !== undefined ? num(l.net) : Math.max(0, num(l.price) * num(l.qty) - num(l.disc));
+const splitTax = (tax, inter) => ({ igst: inter ? tax : 0, cgst: inter ? 0 : tax / 2, sgst: inter ? 0 : tax / 2 });
+function gstSales() {
+  return S.sales.filter(s => s.date >= GS.from && s.date <= GS.to).sort((a, b) => a.ts - b.ts).map(s => {
+    const inter = gstInter(s.customerGstin), L = (s.lines || []).map(l => { const g = num(l.gst), tot = saleLineNet(l), tx = g > 0 ? tot * 100 / (100 + g) : tot; return { name: l.name, hsn: l.hsn || itemOf(l)?.hsn || '', unit: l.unit || itemOf(l)?.unit || 'pcs', rate: g, qty: num(l.qty), taxable: tx, tax: tot - tx, inter }; });
+    return { s, inter, L, taxable: sum(L, x => x.taxable), tax: sum(L, x => x.tax), b2b: !!String(s.customerGstin || '').trim() };
+  });
+}
+function gstReturns() {
+  return S.returns.filter(r => r.date >= GS.from && r.date <= GS.to).sort((a, b) => a.ts - b.ts).map(r => {
+    const sale = S.sales.find(x => x.id === r.saleId) || { lines: [] }, inter = gstInter(sale.customerGstin), L = [];
+    (r.lines || []).forEach(rl => { const sl = (sale.lines || []).find(l => l.itemId === rl.itemId && l.size === rl.size); if (!sl) return; const g = num(sl.gst), tot = saleLineNet(sl) / Math.max(1, num(sl.qty)) * num(rl.qty), tx = g > 0 ? tot * 100 / (100 + g) : tot; L.push({ name: sl.name, hsn: sl.hsn || itemOf(sl)?.hsn || '', unit: sl.unit || 'pcs', rate: g, qty: num(rl.qty), taxable: tx, tax: tot - tx, inter }); });
+    return { r, sale, inter, L, taxable: sum(L, x => x.taxable), tax: sum(L, x => x.tax) };
+  });
+}
+function gstPurchases() {
+  return S.purchases.filter(p => p.date >= GS.from && p.date <= GS.to).sort((a, b) => a.ts - b.ts).map(p => {
+    const gstin = String(p.supplierGstin || S.suppliers.find(x => x.id === p.supplierId)?.gstin || '').trim(), inter = gstInter(gstin);
+    const L = (p.lines || []).map(l => { const g = l.gst !== undefined ? num(l.gst) : num(itemOf(l)?.gst), amt = num(l.cost) * num(l.qty), taxable = GS.purIncl && g > 0 ? amt * 100 / (100 + g) : amt, tax = GS.purIncl ? amt - taxable : amt * g / 100; return { name: l.name, hsn: l.hsn || itemOf(l)?.hsn || '', rate: g, qty: num(l.qty), taxable, tax, inter }; });
+    return { p, gstin, inter, L, taxable: sum(L, x => x.taxable), tax: sum(L, x => x.tax), elig: !!gstin };
+  });
+}
+const agg = a => ({ taxable: sum(a, x => x.taxable), igst: sum(a, x => x.inter ? x.tax : 0), cgst: sum(a, x => x.inter ? 0 : x.tax / 2), sgst: sum(a, x => x.inter ? 0 : x.tax / 2) });
+const R = v => Math.round(num(v) * 100) / 100;
+const tot = (rows, i) => R(sum(rows, r => r[i]));
+function gstData(tab) {
+  const S1 = gstSales(), CN = gstReturns(), PU = gstPurchases(), fl = L => L.flatMap(r => r.L);
+  if (tab === 'sum') {
+    const o = agg(fl(S1).filter(x => x.rate > 0)), nil = agg(fl(S1).filter(x => x.rate === 0)), c = agg(fl(CN).filter(x => x.rate > 0)), cnil = agg(fl(CN).filter(x => x.rate === 0)), itc = agg(fl(PU.filter(x => x.elig)));
+    const line = (n, a, sg = 1) => [n, R(sg * a.taxable), R(sg * a.igst), R(sg * a.cgst), R(sg * a.sgst), R(sg * (a.igst + a.cgst + a.sgst))];
+    const net = { igst: o.igst - c.igst, cgst: o.cgst - c.cgst, sgst: o.sgst - c.sgst };
+    return { head: ['Particular', 'Taxable value', 'IGST', 'CGST', 'SGST', 'Total tax'], rows: [line('3.1(a) Outward taxable supplies (GST rate above 0)', o), line('3.1(c) Nil-rated / 0% supplies', nil), line('Less: Credit notes — taxable', c, -1), line('Less: Credit notes — nil-rated', cnil, -1), ['Net outward tax liability', '', R(net.igst), R(net.cgst), R(net.sgst), R(net.igst + net.cgst + net.sgst)], line('4(A) Input tax credit — purchases from GSTIN suppliers', itc), ['Excluded: purchases from suppliers with no GSTIN', R(sum(PU.filter(x => !x.elig), x => x.taxable)), '', '', '', R(sum(PU.filter(x => !x.elig), x => x.tax))]], foot: ['NET GST PAYABLE (liability − ITC)', '', R(net.igst - itc.igst), R(net.cgst - itc.cgst), R(net.sgst - itc.sgst), R(net.igst + net.cgst + net.sgst - itc.igst - itc.cgst - itc.sgst)] };
+  }
+  if (tab === 'reg' || tab === 'b2b') {
+    const l = tab === 'b2b' ? S1.filter(x => x.b2b) : S1;
+    const rows = l.map(x => { const a = agg(x.L); return [x.s.date, x.s.no, x.s.customerName, x.s.customerGstin || '', x.b2b ? 'B2B' : 'B2C', x.inter ? 'Inter-state' : 'Intra-state', R(a.taxable), R(a.igst), R(a.cgst), R(a.sgst), R(x.tax), R(x.s.total)]; });
+    return { head: ['Date', 'Invoice', 'Customer', 'GSTIN', 'Type', 'Supply', 'Taxable', 'IGST', 'CGST', 'SGST', 'Total tax', 'Invoice value'], rows, foot: ['', '', '', '', '', 'TOTAL', ...[6, 7, 8, 9, 10, 11].map(i => tot(rows, i))] };
+  }
+  if (tab === 'b2c') {
+    const m = {}; fl(S1.filter(x => !x.b2b)).forEach(x => { (m[x.rate] = m[x.rate] || []).push(x); });
+    const rows = Object.keys(m).sort((a, b) => a - b).map(k => { const a = agg(m[k]); return [num(k), R(a.taxable), R(a.igst), R(a.cgst), R(a.sgst), R(a.igst + a.cgst + a.sgst)]; });
+    return { head: ['GST rate %', 'Taxable value', 'IGST', 'CGST', 'SGST', 'Total tax'], rows, foot: ['TOTAL', ...[1, 2, 3, 4, 5].map(i => tot(rows, i))] };
+  }
+  if (tab === 'hsn') {
+    const m = {}, add = (x, sg) => { const k = (x.hsn || '(no HSN)') + '|' + x.rate + '|' + x.unit; const e = m[k] = m[k] || { hsn: x.hsn || '(no HSN)', name: x.name, unit: x.unit, rate: x.rate, qty: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0 }; const sp = splitTax(x.tax, x.inter); e.qty += sg * x.qty; e.taxable += sg * x.taxable; e.igst += sg * sp.igst; e.cgst += sg * sp.cgst; e.sgst += sg * sp.sgst; };
+    fl(S1).forEach(x => add(x, 1)); fl(CN).forEach(x => add(x, -1));
+    const rows = Object.values(m).sort((a, b) => String(a.hsn).localeCompare(b.hsn)).map(e => [e.hsn, e.name, e.unit, R(e.qty), e.rate, R(e.taxable), R(e.igst), R(e.cgst), R(e.sgst), R(e.igst + e.cgst + e.sgst)]);
+    return { head: ['HSN / SAC', 'Description', 'UQC', 'Qty', 'Rate %', 'Taxable value', 'IGST', 'CGST', 'SGST', 'Total tax'], rows, foot: ['TOTAL', '', '', '', '', ...[5, 6, 7, 8, 9].map(i => tot(rows, i))] };
+  }
+  if (tab === 'cn') {
+    const rows = CN.map(x => { const a = agg(x.L); return [x.r.date, 'CN for ' + x.r.saleNo, x.r.customerName, x.sale.customerGstin || '', R(a.taxable), R(a.igst), R(a.cgst), R(a.sgst), R(x.tax), R(x.r.refund)]; });
+    return { head: ['Date', 'Credit note', 'Customer', 'GSTIN', 'Taxable', 'IGST', 'CGST', 'SGST', 'Total tax', 'Refund value'], rows, foot: ['', '', '', 'TOTAL', ...[4, 5, 6, 7, 8, 9].map(i => tot(rows, i))] };
+  }
+  const rows = PU.map(x => { const a = agg(x.L); return [x.p.date, x.p.supplierName, x.gstin, x.p.billNo || '', R(a.taxable), R(a.igst), R(a.cgst), R(a.sgst), R(x.tax), R(x.taxable + x.tax), x.elig ? 'Yes' : 'No GSTIN']; });
+  return { head: ['Date', 'Supplier', 'Supplier GSTIN', 'Bill no', 'Taxable', 'IGST', 'CGST', 'SGST', 'Total tax', 'Bill value', 'ITC eligible'], rows, foot: ['', '', '', 'TOTAL', ...[4, 5, 6, 7, 8, 9].map(i => tot(rows, i)), ''] };
+}
+const gstMonths = () => { const o = []; const d = new Date(); d.setDate(1); for (let i = 0; i < 18; i++) { o.push(d.getFullYear() + '-' + pad(d.getMonth() + 1)); d.setMonth(d.getMonth() - 1); } return o; };
+PAGES.gst = () => {
+  const d = gstData(GS.tab), f = v => typeof v === 'number' ? v.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : esc(v);
+  const gstn = S.settings.gstin;
+  const html = title('🧮 GST Reports', `${can('canExportData') ? `<button class="${BG}" onclick="A.gstCsv()">⬇ This report (Excel)</button><button class="${BGR}" onclick="A.gstAll()">⬇ All GST reports (one Excel)</button>` : ''}<button class="${BG}" onclick="A.gstPrint()">🖨 Print / PDF</button>`) +
+    card(`${gstn ? '' : `<div class="mb-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-sm p-2">⚠ Your GSTIN is empty — add it in ⚙️ Store Settings (needed for CGST/SGST vs IGST and for returns).</div>`}
+    <div class="flex flex-wrap gap-1 mb-3">${GST_TABS.map(t => `<button class="sz ${GS.tab === t[0] ? 'sel' : ''} !py-1.5" onclick="A.gstSet('tab','${t[0]}')">${t[1]}</button>`).join('')}</div>
+    <div class="flex flex-wrap gap-2 mb-3 items-end"><div><label class="${LBL}">Month</label><select class="${IN}" onchange="A.gstMonth(this.value)"><option value="">— pick —</option>${gstMonths().map(m => `<option>${m}</option>`).join('')}</select></div><div><label class="${LBL}">From</label><input type="date" class="${IN}" value="${GS.from}" onchange="A.gstSet('from',this.value)"></div><div><label class="${LBL}">To</label><input type="date" class="${IN}" value="${GS.to}" onchange="A.gstSet('to',this.value)"></div>${GS.tab === 'pur' || GS.tab === 'sum' ? `<label class="flex items-center gap-2 text-sm pb-2"><input type="checkbox" ${GS.purIncl ? 'checked' : ''} onchange="A.gstSet('purIncl',this.checked)"> Purchase rate already includes GST</label>` : ''}</div>
+    <div class="scroll-x"><table class="tbl"><thead><tr>${d.head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${d.rows.map(x => `<tr>${x.map(c => `<td>${f(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${d.head.length}" class="text-center py-6 text-slate-400">No data in this period</td></tr>`}</tbody><tfoot><tr class="font-bold bg-slate-50">${d.foot.map(c => `<td class="px-2.5 py-2">${f(c)}</td>`).join('')}</tr></tfoot></table></div>
+    <p class="text-xs text-slate-500 mt-3">Calculated from your bills: GST is taken out of the GST-inclusive selling price (taxable = amount × 100 ÷ (100 + rate)). Delivery / extra charges are not included. Intra-state = CGST + SGST; IGST is used when the customer / supplier GSTIN state code differs from yours. Use this as a working sheet and confirm the figures with your CA before filing.</p>`);
+  return { html };
+};
+A.gstSet = (k, v) => { GS[k] = v; renderPage(); };
+A.gstMonth = m => { if (!m) return; const [y, mo] = m.split('-').map(Number); GS.from = m + '-01'; GS.to = dkey(new Date(y, mo, 0)); renderPage(); };
+A.gstCsv = () => { if (!can('canExportData')) return toast('No export permission', 'err'); const d = gstData(GS.tab); csvDownload('GST-' + GS.tab + '-' + GS.from + '_to_' + GS.to, d.head, [...d.rows, d.foot]); };
+A.gstAll = () => {
+  if (!can('canExportData')) return toast('No export permission', 'err'); if (!window.XLSX) return toast('Excel library not loaded', 'err');
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Store', S.settings.storeName], ['GSTIN', S.settings.gstin || ''], ['Period', GS.from + ' to ' + GS.to], ['Purchase rate includes GST', GS.purIncl ? 'Yes' : 'No']]), 'Info');
+  GST_TABS.forEach(([k, n]) => { const d = gstData(k); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([d.head, ...d.rows, d.foot]), n.replace(/[\\/?*\[\]:]/g, '').slice(0, 31)); });
+  XLSX.writeFile(wb, 'GST-reports-' + GS.from + '_to_' + GS.to + '.xlsx');
+};
+A.gstPrint = () => { const d = gstData(GS.tab), n = GST_TABS.find(t => t[0] === GS.tab)[1]; printHTML(`<div class="inv inv-a4"><h2>${esc(S.settings.storeName)} — ${esc(n)}</h2><div>GSTIN: ${esc(S.settings.gstin || '-')} • ${GS.from} to ${GS.to}</div><table><thead><tr>${d.head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${d.rows.map(x => `<tr>${x.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}<tr>${d.foot.map(c => `<th>${esc(c)}</th>`).join('')}</tr></tbody></table></div>`, 'a4'); };
+
 /* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
 /* public (non-secret) config: relay URL + automation switches, payment / support details */
 onSnapshot(doc(db, 'public_config', 'whatsapp'), d => { S.waPub = d.exists() ? d.data() : {}; if (!S.user && $('#lgForm') && S.loginMode !== 'p' && !val('lgId') && !val('lgPw')) renderLogin(); }, () => { });
@@ -2966,9 +3309,9 @@ const go0 = A.go; A.go = p => { if (p !== S.page) hist.push(S.page); go0(p); };
 A.back = () => { closeModal(); const p = hist.pop(); if (p) go0(p); };
 function topBar() {
   const ph = esc(PAYMENT.supportPhone || ''), w = PAYMENT.supportWhatsapp;
-  return `<div class="flex items-center justify-between gap-2 px-2 py-1 bg-white border-b text-sm">
-    <button class="border rounded px-3 py-1 font-semibold" onclick="A.back()">← Back</button>
-    <div class="flex gap-2 items-center">${ph ? `<a href="tel:${ph}">📞 ${ph}</a>` : ''}${w ? `<a class="bg-green-600 text-white rounded px-2 py-1" target="_blank" href="${wa(w, 'Complaint - Store: ' + (S.settings?.storeName || '') + '\n')}">WhatsApp অভিযোগ</a>` : ''}</div></div>`;
+  return `<div class="flex items-center justify-between gap-2 px-2 py-1.5 bg-gradient-to-r from-indigo-600 via-fuchsia-600 to-rose-500 text-white text-sm shadow">
+    <button class="bg-white/20 hover:bg-white/30 rounded-full px-3 py-1 font-semibold" onclick="A.back()">← Back</button>
+    <div class="flex flex-wrap gap-2 items-center justify-end">${ph ? `<a class="bg-white text-indigo-700 font-bold rounded-full px-3 py-1 shadow" href="tel:${ph}">🎧 সাপোর্ট: ${ph} 📞</a>` : ''}${w ? `<button class="bg-green-500 hover:bg-green-600 text-white font-bold rounded-full px-3 py-1 shadow animate-pulse" onclick="A.complaintForm()">😟 WhatsApp অভিযোগ 💬</button>` : ''}</div></div>`;
 }
 A.cashCalc = () => {
   const t = today(), m = cashMap(), c = m[t] || ZERO;
