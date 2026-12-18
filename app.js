@@ -125,9 +125,24 @@ const paperSize = () => normPaper(PS.paper || S.settings.invoiceFormat);
 const paperOpts = cur => [['58', '58mm Thermal'], ['80', '80mm Thermal'], ['a4', 'A4'], ['a5', 'A5']].map(([v, l]) => `<option value="${v}" ${normPaper(cur) === v ? 'selected' : ''}>${l}</option>`).join('');
 const itemHay = i => [i.name, i.alt, i.hsn, i.sku, i.brand, i.category, i.color, ...variantsOf(i).map(v => v.label + ' ' + (v.barcode || ''))].join(' ').toLowerCase();
 const itemOf = l => S.items.find(i => i.id === l.itemId);
+/* strict, case-insensitive "starts with" search: product name (or an alternate name) must BEGIN with the typed text;
+   barcodes match on their start only when the text contains a digit, so typing "T" never lists "Shirt" / "Cotton" */
+const itemPrefix = (i, q) => {
+  q = String(q || '').trim().toLowerCase(); if (!q) return true;
+  if (String(i.name || '').trim().toLowerCase().startsWith(q)) return true;
+  if (String(i.alt || '').split(/[,;\n]/).some(a => a.trim().toLowerCase().startsWith(q))) return true;
+  if (/\d/.test(q)) { if (String(i.sku || '').toLowerCase().startsWith(q)) return true; if (variantsOf(i).some(v => String(v.barcode || '').toLowerCase().startsWith(q))) return true; }
+  return false;
+};
 /* ---- unique 4-digit barcodes (1001-9999) for products and variants ---- */
 const usedCodes = (skipId = '', extra = []) => { const s = new Set(extra.filter(Boolean).map(x => String(x).trim().toLowerCase())); S.items.forEach(i => { if (i.id === skipId) return; if (i.sku) s.add(String(i.sku).toLowerCase()); variantsOf(i).forEach(v => v.barcode && s.add(String(v.barcode).toLowerCase())); }); return s; };
 const genBarcode = used => { for (let n = 0; n < 400; n++) { const c = String(1001 + Math.floor(Math.random() * 8999)); if (!used.has(c)) return c; } for (let n = 1001; n <= 9999; n++) { const c = String(n); if (!used.has(c)) return c; } throw new Error('All 4-digit barcodes (1001-9999) are already used'); };
+/* second line of defence: ask Firestore (this store's items only) so a barcode added from another device a second ago is caught too */
+async function skuTaken(sku, selfId) {
+  const code = String(sku || '').trim(); if (!code) return false;
+  const snap = await getDocs(query(scol('items'), where('sku', '==', code)));
+  return snap.docs.some(d => d.id !== selfId);
+}
 function checkBarcode(code, old, used, what = 'Barcode') {
   code = String(code || '').trim();
   if (!code) throw new Error(what + ' is required');
@@ -347,6 +362,7 @@ function startApp() {
   if (S.user.isDelivery) listen('online_orders', 'orders', query(scol('online_orders'), where('assignedDeliveryBoyId', '==', S.user.id)));
   else {
     [['items', 'items'], ['customers', 'customers'], ['suppliers', 'suppliers'], ['sales', 'sales'], ['returns', 'returns'], ['purchases', 'purchases'], ['expenses', 'expenses'], ['online_orders', 'orders'], ['users', 'users'], ['dues_payments', 'duePays'], ['supplier_payments', 'supPays'], ['cash', 'cash'], ['return_requests', 'retReqs']].forEach(([n, k]) => listen(n, k));
+    waStoreListen();
     dunsubs.push(onSnapshot(sdoc('meta', 'settings'), d => { S.settings = { ...DEF_SETTINGS, ...(d.data() || {}) }; try { localStorage.setItem('storeCache', JSON.stringify({ storeName: S.settings.storeName })); } catch (e) { } S.loaded.settings = true; applyBiz(); refresh(); }));
   }
   renderShell();
@@ -384,6 +400,7 @@ const NAV = [
   { id: 'retreq', label: '↩ Online Returns', p: 'canViewOrders', badge: false, f: 'returns' },
   { id: 'users', label: '👥 Staff Management', p: 'canViewUsers', f: 'staff' },
   { id: 'settings', label: '⚙️ Store Settings', owner: true },
+  { id: 'wastore', label: '💬 WhatsApp Integration', owner: true },
   { id: 'admin', label: '🛡 Admin / Subscriptions', super: true, grp: 'main' },
   { id: 'plans', label: '🏷 Subscription Plans', super: true, grp: 'main' },
   { id: 'payments', label: '💳 Payments & Invoices', super: true, grp: 'main' },
@@ -494,7 +511,7 @@ async function syncMirror(id, it) {
   });
   else await deleteDoc(sdoc('store_items', id)).catch(() => { });
 }
-const invList = () => { const q = S.inv.q.toLowerCase().trim(); return S.items.filter(i => (!S.inv.cat || i.category === S.inv.cat) && (!q || itemHay(i).includes(q))).sort((a, b) => a.name.localeCompare(b.name)); };
+const invList = () => { const q = S.inv.q.toLowerCase().trim(); return S.items.filter(i => (!S.inv.cat || i.category === S.inv.cat) && (!q || itemPrefix(i, q))).sort((a, b) => a.name.localeCompare(b.name)); };
 function priceSpan(i) {
   const ks = stockKeys(i), ps = (ks.length ? ks : ['M']).map(k => priceOf(i, k)), lo = Math.min(...ps), hi = Math.max(...ps);
   return lo === hi ? money(lo) : money(lo) + ' – ' + money(hi);
@@ -605,7 +622,7 @@ function itemFieldsHTML(id, i0) {
     <div><label class="${LBL}">Category</label>${catField('f_cat', i.category || '')}</div>
     <div><label class="${LBL}">Brand</label><input id="f_brand" class="${IN}" value="${esc(i.brand)}"></div>
     <div><label class="${LBL}">Color</label><input id="f_color" class="${IN}" value="${esc(i.color)}"></div>
-    <div><label class="${LBL}">Barcode * <span class="font-normal text-slate-400">(type / scan the product's own barcode, or press Auto)</span></label><div class="flex gap-1"><input id="f_sku" class="${IN}" value="${esc(i.sku)}"><button type="button" class="${BG}" title="Scan with camera" onclick="A.camFill('f_sku')">📷</button><button type="button" class="${BG}" onclick="A.autoBc('f_sku','f')">Auto</button></div></div>
+    <div><label class="${LBL}">Barcode * <span class="font-normal text-slate-400">(type / scan the product's own barcode, or press Auto)</span></label><div class="flex gap-1"><input id="f_sku" class="${IN}" value="${esc(i.sku)}" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}" onchange="A.skuCheck(this,'${id || ''}')"><button type="button" class="${BG}" title="Scan with camera" onclick="A.camFill('f_sku')">📷</button><button type="button" class="${BG}" onclick="A.autoBc('f_sku','f')">Auto</button></div></div>
     ${cost ? `<div><label class="${LBL}">Cost Price ₹</label><input id="f_cost" type="number" class="${IN}" value="${num(i.cost)}"></div><div><label class="${LBL}">Wholesale Price ₹</label><input id="f_ws" type="number" class="${IN}" value="${num(i.wholesale)}"></div>` : ''}
     <div><label class="${LBL}">MRP ₹</label><input id="f_mrp" type="number" min="0" class="${IN}" value="${num(i.mrp) || ''}" oninput="A.px('f','mrp')"></div>
     <div><label class="${LBL}">Discount %</label><input id="f_disc" type="number" min="0" max="100" step="any" class="${IN}" value="${discOf(i.mrp, i.price)}" oninput="A.px('f','disc')"></div>
@@ -632,6 +649,7 @@ async function itemSaveCore(id) {
   const sizeStock = {}; SIZES.forEach(s => sizeStock[s] = bizSizes().includes(s) ? Math.max(0, Math.floor(num(val('f_s_' + s)))) : Math.max(0, num(old?.sizeStock?.[s])));
   const sku = checkBarcode(val('f_sku').trim() || genBarcode(used), old?.sku, used);
   const { variants, stock } = collectVariants('f', old, used); Object.assign(sizeStock, stock);
+  if (sku !== old?.sku && await skuTaken(sku, id || '')) throw new Error('Barcode ' + sku + ' is already used by another product in this store');
   const P = VF.f, photos = P.photos.slice(0, MAX_PHOTOS), photo = photos[P.primary] || photos[0] || '';
   const d = { name, category: val('f_cat').trim(), brand: val('f_brand').trim(), color: val('f_color').trim(), sku, mrp: num(val('f_mrp')), price: num(val('f_price')), gst: num(val('f_gst')), hsn: val('f_hsn').trim(), alt: val('f_alt').trim(), unit: val('f_unit') || bizOf().unit, noStock: chk('f_nostock'), showOnline: chk('f_online'), desc: val('f_desc').trim(), photo, photos, variants, sizeStock, updatedAt: Date.now() };
   if (d.price <= 0) throw new Error('Selling price required');
@@ -660,7 +678,7 @@ A.quickAdd = ctx => {
     <div><label class="${LBL}">GST % (included)</label><select id="q_gst" class="${IN}">${GST_RATES.map(g => `<option ${bizOf().gst === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
     <div class="col-span-2"><label class="${LBL}">Description (optional)</label><textarea id="q_desc" rows="2" class="${IN}"></textarea></div>
     <div><label class="${LBL}">Category</label>${catField('q_cat', '')}</div>
-    <div><label class="${LBL}">Barcode * <span class="font-normal text-slate-400">(own barcode or Auto)</span></label><div class="flex gap-1"><input id="q_sku" class="${IN}" value="${sku}"><button type="button" class="${BG}" title="Scan with camera" onclick="A.camFill('q_sku')">📷</button><button type="button" class="${BG}" onclick="A.autoBc('q_sku','q')">Auto</button></div></div>
+    <div><label class="${LBL}">Barcode * <span class="font-normal text-slate-400">(own barcode or Auto)</span></label><div class="flex gap-1"><input id="q_sku" class="${IN}" value="${sku}" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}" onchange="A.skuCheck(this,'')"><button type="button" class="${BG}" title="Scan with camera" onclick="A.camFill('q_sku')">📷</button><button type="button" class="${BG}" onclick="A.autoBc('q_sku','q')">Auto</button></div></div>
     <div><label class="${LBL}">MRP ₹</label><input id="q_mrp" type="number" min="0" class="${IN}" oninput="A.px('q','mrp')"></div>
     <div><label class="${LBL}">Discount %</label><input id="q_disc" type="number" min="0" max="100" step="any" class="${IN}" oninput="A.px('q','disc')"></div>
     <div><label class="${LBL}">Selling Price ₹ *</label><input id="q_price" type="number" min="0" class="${IN}" oninput="A.px('q','price')"></div>
@@ -679,6 +697,7 @@ A.qaSave = ctx => run(async () => {
   if (overLimit('maxProducts', S.items.length)) throw new Error(limitMsg('products'));
   const used = usedCodes(''), sku = checkBarcode(val('q_sku').trim() || genBarcode(used), '', used);
   const { variants, stock } = collectVariants('q', null, used);
+  if (await skuTaken(sku, '')) throw new Error('Barcode ' + sku + ' is already used by another product in this store');
   const sizeStock = {}; SIZES.forEach(s => sizeStock[s] = 0); sizeStock[val('q_ssize') || 'FREE'] = Math.max(0, Math.floor(num(val('q_stock')))); Object.assign(sizeStock, stock);
   const P = VF.q, photos = P.photos.slice(0, MAX_PHOTOS), photo = photos[P.primary] || photos[0] || '', toCart = chk('q_cart');
   const d = { name, category: val('q_cat').trim(), brand: '', color: '', desc: val('q_desc').trim(), alt: val('q_alt').trim(), hsn: val('q_hsn').trim(), unit: bizOf().unit, noStock: !!bizOf().noStock, sku, mrp: num(val('q_mrp')) || price, price, gst: num(val('q_gst')), showOnline: false, photo, photos, variants, sizeStock, cost: can('canViewCostPrice') ? num(val('q_cost')) : 0, wholesale: 0, createdAt: Date.now(), updatedAt: Date.now() };
@@ -884,24 +903,24 @@ const pf = v => parseFloat(String(v ?? '').replace(/[^0-9.\-]/g, '')) || 0;
 const thumbImg = (src, cls = 'w-10 h-10') => src ? `<img src="${esc(src)}" data-zoom="1" title="Click to zoom" class="${cls} rounded-lg object-cover flex-shrink-0 cursor-zoom-in" onerror="this.style.display='none'">` : `<div class="${cls} rounded-lg bg-slate-100 flex items-center justify-center flex-shrink-0">👕</div>`;
 
 PAGES.pos = () => {
-  const c = posCalc(), hb = 'rounded-lg bg-white/20 hover:bg-white/35 px-3 py-1';
-  const html = `<div class="fs-page border-4 border-indigo-400 rounded-2xl bg-gradient-to-br from-indigo-50 via-sky-50 to-emerald-50 shadow-lg p-2">
-    <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white px-3 py-1.5"><div class="flex items-center gap-2"><button class="${hb} text-sm" onclick="A.menu()">☰ Menu</button><h2 class="text-lg font-bold">🧾 POS Billing</h2></div>
+  const c = posCalc(), hb = 'rounded-lg bg-white/20 hover:bg-white/35 px-2.5 py-0.5';
+  const html = `<div class="fs-page border-2 border-indigo-400 rounded-xl bg-gradient-to-br from-indigo-50 via-sky-50 to-emerald-50 shadow p-1.5 !gap-1">
+    <div class="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 text-white px-2.5 py-0.5"><div class="flex items-center gap-2"><button class="${hb} text-sm" onclick="A.menu()">☰ Menu</button><h2 class="text-base font-bold">🧾 POS Billing</h2></div>
       <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.camScan('pos')">📷 Scan</button><button class="${hb} !bg-emerald-400/70" onclick="A.onlinePay()">📲 Online Pay (QR)</button><button class="${hb}" onclick="A.quickAdd('pos')">+ Quick Add <kbd>F8</kbd></button><button class="${hb}" onclick="A.recentBills()">🧾 Recent Bills</button><button class="${hb}" onclick="A.retForm()">↩ Return / Exchange</button><button class="${hb} desk-only" onclick="A.printSettings()">🖨 Print Settings</button><button class="${hb} desk-only" title="Keyboard shortcuts" onclick="A.posKeys()">⌨</button></div></div>
-    <div id="posMeta" class="flex flex-wrap items-center gap-x-4 gap-y-1 bg-white border-2 border-indigo-200 rounded-xl px-3 py-1.5">${posMetaHTML()}</div>
-    <div id="posCart" class="fs-body flex flex-col gap-2"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-2 lg:gap-0">
-      <div class="flex flex-col min-h-0 bg-white rounded-xl border-2 border-sky-300 lg:rounded-r-none lg:border-r-[5px] lg:border-r-indigo-500 relative">
-        <div class="bg-gradient-to-r from-sky-100 to-indigo-100 text-sky-800 text-center text-[11px] font-bold tracking-widest py-1 rounded-t-lg">ITEMS</div>
-        <div class="p-2 flex flex-wrap gap-2 items-center">
+    <div id="posMeta" class="flex flex-wrap items-center gap-x-4 gap-y-0.5 bg-white border border-indigo-200 rounded-lg px-2.5 py-0.5 text-sm">${posMetaHTML()}</div>
+    <div id="posCart" class="fs-body flex flex-col gap-1"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-1.5 lg:gap-0">
+      <div class="flex flex-col min-h-0 bg-white rounded-xl border border-sky-300 lg:rounded-r-none lg:border-r-[3px] lg:border-r-indigo-500 relative">
+        <div class="bg-gradient-to-r from-sky-100 to-indigo-100 text-sky-800 text-center text-[10px] font-bold tracking-widest py-0.5 rounded-t-lg">ITEMS</div>
+        <div class="px-2 py-1 flex flex-wrap gap-1.5 items-center">
           <div class="relative flex-1 min-w-[230px]"><input id="posQ" class="${IN} pr-16" placeholder="Scan barcode or search item name, then press Enter" value="${esc(S.pos.q)}" autocomplete="off" oninput="A.posQ(this.value)" onkeydown="if(event.key==='Enter')A.posScan(this.value)"><button class="absolute right-8 top-1/2 -translate-y-1/2 text-slate-400 px-1" title="Clear" onclick="A.posQClear()">✕</button><span class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
             <div id="posGrid" class="${S.pos.q.trim() ? '' : 'hidden'} absolute z-30 left-0 right-0 top-full mt-1 bg-white border rounded-xl shadow-xl p-2 space-y-2 max-h-[60vh] overflow-y-auto">${posResults()}</div></div>
-          <div class="flex flex-wrap gap-1 text-xs"><button class="${BP} !py-2 !px-3" onclick="A.camScan('pos')">📷 Scan</button><button class="${BG} !py-2 !px-3 sp-btn" title="Where the last scanned item goes" onclick="A.scanPosToggle()">${scanPosLbl()}</button>${can('canViewCostPrice') ? `<button class="${BG} !py-2 !px-3 pp-btn desk-only" title="Show purchase price in search" onclick="A.togglePP()">${ppLbl()}</button>` : ''}<button class="${BGR} !py-2 !px-3" onclick="A.onlinePay()">📲 Online Pay</button><button class="${BG} !py-2 !px-3" onclick="A.posHold()">⏸ Hold / Draft</button><button id="heldBtn" class="${BG} !py-2 !px-3" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-2 !px-3 desk-only" title="Customize Columns" onclick="A.posCols()">☰ Columns</button></div>
+          <div class="flex flex-wrap gap-1 text-xs"><button class="${BP} !py-2 !px-3" onclick="A.camScan('pos')">📷 Scan</button><button class="${BG} !py-2 !px-3 sp-btn" title="Where the last scanned item goes" onclick="A.scanPosToggle()">${scanPosLbl()}</button>${can('canViewCostPrice') ? `<button class="${BG} !py-2 !px-3 pp-btn desk-only" title="Show purchase price in search" onclick="A.togglePP()">${ppLbl()}</button>` : ''}<button class="${BGR} !py-2 !px-3" onclick="A.onlinePay()">📲 Online Pay</button><button class="${BG} !py-2 !px-3" onclick="A.posHold()">⏸ Hold / Draft</button><button class="${BR} !py-2 !px-3" title="Remove every item from the cart" onclick="A.posClearCart()">🗑 Clear Cart</button><button id="heldBtn" class="${BG} !py-2 !px-3" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-2 !px-3 desk-only" title="Customize Columns" onclick="A.posCols()">☰ Columns</button></div>
         </div>
         <div id="posTbl" class="px-2 pb-2 flex-1 min-h-0 flex flex-col">${posTblHTML(c)}</div>
       </div>
       <div id="posSide" class="min-h-0 overflow-y-auto lg:pl-3 space-y-2">${posSideHTML(c)}</div>
     </div>
-    <div id="posBar" class="shrink-0 bg-white border-[3px] border-indigo-500 rounded-xl shadow-lg px-3 py-2">${posBarHTML(c)}</div></div></div>`;
+    <div id="posBar" class="shrink-0 bg-white border-2 border-indigo-500 rounded-xl shadow px-2.5 py-1">${posBarHTML(c)}</div></div></div>`;
   return { html, after: () => { if (!can('canCreateBill')) toast('You can view POS but cannot create bills', 'info'); const q = $('#posQ'); if (q && !$('#modal')) q.focus(); } };
 };
 function posRender() {
@@ -913,7 +932,7 @@ function posRender() {
 }
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#modal')) { closeModal(); return; }
-  if (S.page !== 'pos' || !S.user || !$('#posCart') || $('#modal')) return;
+  if (S.page !== 'pos' || !S.user || !$('#posCart') || $('#modal') || document.body.classList.contains('app-min')) return;
   const k = e.key, pm = { F1: 'cash', F2: 'card', F3: 'upi' };
   if (pm[k]) { e.preventDefault(); A.posFill(pm[k]); const el = $('#pay_' + pm[k]); if (el) { el.focus(); el.select(); } }
   else if (k === 'F4') { e.preventDefault(); S.pos.pay = { cash: 0, upi: 0, card: 0 }; posRender(); toast('Payments cleared — the bill will be kept as Due (বাকি)', 'info'); }
@@ -936,7 +955,7 @@ A.posView = (k, v) => { VIEW[k] = !!v; LS.set('posView', VIEW); posGridRefresh()
 function posResults() {
   const q = S.pos.q.trim().toLowerCase();
   if (!q) return `<div class="text-center text-slate-400 py-10 text-sm"><div class="text-4xl mb-2">🔍</div>Search a product (name / barcode) or scan a barcode and press Enter.<br>Matching items will appear here — pick a size / variant to add it to the cart.</div>`;
-  const l = S.items.filter(i => itemHay(i).includes(q)).slice(0, 20);
+  const l = S.items.filter(i => itemPrefix(i, q)).sort((a, b) => String(a.name).localeCompare(String(b.name))).slice(0, 20);
   return l.length ? l.map(i => { const ks = keysOf(i).filter(k => availStock(i.id, k) > 0);
     return `<div class="border rounded-xl p-2 flex gap-2 bg-white">${VIEW.img ? thumbImg(i.photo, 'w-14 h-14') : ''}<div class="min-w-0 flex-1"><div class="font-semibold text-sm truncate">${esc(i.name)}</div><div class="text-xs text-slate-500">${esc(i.color)} ${esc(i.brand)} • Barcode ${esc(i.sku)}${ppOn() ? ` • <span class="opacity-70">PP: ${money(costOf(i, ks[0] || ''))}</span>` : ''}</div>
     <div class="flex flex-wrap gap-1 mt-1">${ks.length ? ks.map(k => `<button class="sz" onclick="A.posAdd('${i.id}','${k}')">${esc(vLabel(i, k))} <b>${availStock(i.id, k)}</b>${VIEW.sell ? ' · ' + money(priceOf(i, k)) : ''}${ppOn() ? ` <span class="text-[9px] text-amber-700 opacity-80">PP ${money(costOf(i, k))}</span>` : ''}</button>`).join('') : '<span class="text-xs text-red-500">Out of stock</span>'}</div></div></div>`; }).join('') : '<div class="text-slate-400 p-6 text-center">No matching item</div>';
@@ -947,7 +966,7 @@ A.posScan = code => {
   let it = null, key = '';
   for (const x of S.items) { if ((x.sku || '').toLowerCase() === c) { it = x; break; } const v = variantsOf(x).find(v => (v.barcode || '').toLowerCase() === c); if (v) { it = x; key = v.id; break; } }
   if (!it) {                                      // not a barcode — maybe a unique text match
-    const m = S.items.filter(i => itemHay(i).includes(c));
+    const m = S.items.filter(i => itemPrefix(i, c));
     if (m.length === 1) it = m[0]; else if (!m.length && looksBarcode(raw)) return A.bcAssign(raw); else return toast(m.length ? 'Select the item from the list below' : 'No item with that barcode', 'err');
   }
   const ks = key ? [key] : keysOf(it).filter(k => availStock(it.id, k) > 0);
@@ -961,13 +980,20 @@ A.posAdd = (id, key) => {
   const it = S.items.find(i => i.id === id); if (!it) return; const st = availStock(id, key);
   const ln = S.pos.cart.find(l => l.itemId === id && l.size === key);
   if (ln) { if (ln.qty + num(ln.free) + 1 > st) return toast('Only ' + st + ' in stock', 'err'); ln.qty++; }
-  else { if (st < 1) return toast('Out of stock', 'err'); S.pos.cart.push({ itemId: id, size: key, qty: 1, name: it.name, vlabel: vLabel(it, key), price: priceOf(it, key), mrp: mrpOf(it, key), dtxt: '', free: 0 }); }
+  else { if (st < 1) return toast('Out of stock', 'err'); S.pos.cart.push({ itemId: id, size: key, qty: 1, name: it.name, vlabel: vLabel(it, key), ...posRateDisc(it, key), free: 0 }); }
   if (S.pos.q) { S.pos.q = ''; const qi = $('#posQ'); if (qi) { qi.value = ''; qi.focus(); } posGridRefresh(); }
   posRender();
 };
 
 /* ---- cart actions ---- */
 const keepStock = l => availStock(l.itemId, l.size);
+/* A product is saved as MRP + selling price; its saved discount % = (1 - price / MRP). On the POS the Rate column shows the MRP
+   and the Discount column shows that saved % (editable), so Rate x (1 - disc%) equals the saved selling price until the seller changes it. */
+function posRateDisc(it, key) {
+  const price = priceOf(it, key), mrp = mrpOf(it, key);
+  if (mrp > price && price > 0) { const pct = Math.round((1 - price / mrp) * 1e6) / 1e4; return { price: mrp, mrp, dtxt: pct + '%' }; }
+  return { price, mrp, dtxt: '' };
+}
 A.posQty = (i, d) => { const l = S.pos.cart[i], st = keepStock(l), q = l.qty + d; if (q + num(l.free) > st) return toast('Only ' + st + ' in stock', 'err'); if (q <= 0) S.pos.cart.splice(i, 1); else l.qty = q; posRender(); };
 A.posQtySet = (i, v) => { const l = S.pos.cart[i], st = keepStock(l), q = Math.floor(num(v)); if (q <= 0) S.pos.cart.splice(i, 1); else if (q + num(l.free) > st) { toast('Only ' + st + ' in stock', 'err'); l.qty = Math.max(1, st - num(l.free)); } else l.qty = q; posRender(); };
 A.posLine = (i, k, v) => { const l = S.pos.cart[i]; if (!l) return; l[k] = k === 'price' ? Math.max(0, num(v)) : v; posLive(); };   // live: price / discount typed by the seller (MRP stays locked)
@@ -1002,7 +1028,7 @@ A.posEdit = i => {
     ${canProd ? `<details class="mt-4 border rounded-xl p-3"><summary class="cursor-pointer font-semibold text-indigo-700">📦 Edit the product itself — all Add Item options (category, brand, color, barcode, cost, GST, stock, variants, photos…)</summary><label class="flex items-center gap-2 text-sm font-semibold mt-3"><input id="pe_sp" type="checkbox"> Save these product changes to inventory when I press Save</label><div class="mt-3">${itemFieldsHTML(it.id)}</div></details>` : ''}
     <div class="flex justify-between gap-2 mt-4"><button class="${BR}" onclick="A.posRm(${i});A.closeModal()">🗑 Remove</button><div class="flex gap-2"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.posEditSave(${i})">Save</button></div></div>`, true);
 };
-A.posEditKey = (i, k) => { const l = S.pos.cart[i], it = S.items.find(x => x.id === l.itemId); if (!it) return; $('#pe_p').value = priceOf(it, k); $('#pe_m').value = mrpOf(it, k); };
+A.posEditKey = (i, k) => { const l = S.pos.cart[i], it = S.items.find(x => x.id === l.itemId); if (!it) return; const d = posRateDisc(it, k); $('#pe_p').value = d.price; $('#pe_m').value = d.mrp; $('#pe_dv').value = d.dtxt ? pf(d.dtxt) : ''; $('#pe_du').value = '%'; };
 A.posEditSave = i => run(async () => {
   const l = S.pos.cart[i]; if (!l) return; const it = S.items.find(x => x.id === l.itemId) || {}, k = val('pe_k') || l.size, q = Math.floor(num(val('pe_q'))), f = Math.max(0, Math.floor(num(val('pe_f')))), st = availStock(it.id, k);
   if (q < 1) throw new Error('Quantity must be at least 1'); if (it.id && q + f > st) throw new Error('Only ' + st + ' in stock (billed + free)');
@@ -1084,7 +1110,7 @@ function posBarHTML(c) {
   <div class="flex flex-wrap items-center gap-2"><button class="${BG} !px-3 !py-2 text-lg ${p.showProfit ? '!bg-amber-200' : ''}" title="Show / hide profit margin (click again to hide)" onclick="A.posProfit()">✂️</button>
     <div class="flex items-center">${barCell('Total Quantity', 'posBarQty', c.qty + (c.free ? ' + ' + c.free + ' free' : ''))}${barCell('Total MRP', 'posBarMrp', money(c.mrpTotal))}${barCell('Total Discount', 'posBarDisc', money(c.saved), 'text-emerald-700')}${barCell('Final Price', 'posBarTot', money(c.total), 'text-indigo-700 !text-2xl md:!text-3xl')}</div>
     <div class="rounded-xl bg-emerald-600 text-white px-4 py-1 text-center leading-tight shadow"><div class="text-[10px] uppercase tracking-widest opacity-90">You Save</div><div id="posBarSave" class="text-xl md:text-2xl font-extrabold">${money(c.saved)}</div></div>
-    <div class="ml-auto flex gap-2"><button class="${BP} !px-5 !py-2.5" ${ok ? '' : 'disabled style="opacity:.5"'} onclick="A.posCheckout()">👁 Save &amp; Preview <kbd>F9</kbd></button><button class="${BG} !px-5 !py-2.5" onclick="A.posClear()">Cancel</button></div></div>`;
+    <div class="ml-auto flex gap-2"><button class="${BP} !px-5 !py-2" ${ok ? '' : 'disabled style="opacity:.5"'} onclick="A.posCheckout()">👁 Save &amp; Preview <kbd>F9</kbd></button><button class="${BR} !px-4 !py-2" title="Remove every item from the cart" onclick="A.posClearCart()">🗑 Clear Cart</button><button class="${BG} !px-5 !py-2" onclick="A.posClear()">Cancel</button></div></div>`;
 }
 
 /* ---- Hold / Draft bills (kept per store in this browser's localStorage) ---- */
@@ -1149,9 +1175,10 @@ async function receiptLink(s) {
 A.invWa = id => run(async () => {
   const s = getSale(id); if (!s) throw new Error('Bill not found yet, try again');
   const ph = val('ip_ph').trim(); if (ph.replace(/\D/g, '').length < 10) throw new Error('Enter a valid WhatsApp number');
-  const auto = waOn('receipt') && featOn('whatsapp'), win = auto ? null : window.open('', '_blank');   // opened inside the click so pop-up blockers allow it
+  const auto = waOn('receipt') && featOn('whatsapp') && !WS.cfg, win = auto ? null : window.open('', '_blank');   // opened inside the click so pop-up blockers allow it
   let link = ''; try { link = await receiptLink(s); } catch (e) { console.error(e); toast('Online receipt link could not be created (publish the updated firestore.rules) — message sent without it', 'info'); }
-  const text = billWaText(s, link);
+  let text = billWaText(s, link);
+  { const st = await waStoreBill(s, ph, link); if (st === 'sent') { try { win && win.close(); } catch (e) { } return toast('Invoice sent on WhatsApp'); } if (st && st.text) text = st.text; }
   if (auto) {                                                         // WhatsApp automation API configured → send automatically
     try { await waRelay({ action: 'send', to: waPhone(ph), text, storeId: SID, kind: 'receipt' }); return toast('Invoice sent on WhatsApp'); }
     catch (e) { console.error(e); toast('Auto-send failed — opening WhatsApp instead', 'info'); }
@@ -1392,6 +1419,7 @@ PAGES.orders = () => {
     <div class="mt-2 divide-y border-t">${ordLinesHTML(o)}</div>
     <div class="flex justify-between font-bold mt-2"><span>Total ${o.delivery ? '<small class="font-normal text-slate-500">(incl. delivery ' + money(o.delivery) + ')</small>' : ''}</span><span>${money(o.total)}</span></div>
     ${priceMismatch(o) ? '<div class="text-xs text-red-600 mt-1">⚠ Price differs from current catalog — verify before confirming</div>' : ''}
+    ${upiPayLine(o)}
     ${o.assignedDeliveryBoyId ? `<div class="text-xs mt-1">🛵 ${esc(boyName(o.assignedDeliveryBoyId))}</div>` : ''}${o.outsourced ? `<div class="text-xs mt-1 text-violet-700">📦 ${esc(o.outsource?.partner)} ${o.outsource?.tracking ? '• ' + esc(o.outsource.tracking) : ''}</div>` : ''}${o.status === 'Delivered' ? `<div class="text-xs mt-1 text-emerald-700">Collected ${money(o.collected)} (${esc(o.payMode)}) ${o.finalized ? '• stock & accounts updated' : '• finalizing…'}</div>` : ''}${o.deliveryNote ? `<div class="text-xs text-red-600">Note: ${esc(o.deliveryNote)}</div>` : ''}
     <div class="mt-3 space-y-2"><div class="flex flex-wrap gap-1"><button class="${BG}" onclick="A.ordView('${o.id}')">🔍 Details</button><button class="${BG}" onclick="A.ordPrint('${o.id}')">🖨 Print</button></div>
     ${mg ? `${o.type !== 'pickup' && ['Pending', 'Confirmed', 'Out for Delivery'].includes(o.status) ? `<select class="${IN}" onchange="A.assign('${o.id}',this.value)"><option value="">— Assign delivery boy —</option>${boys().map(b => `<option value="${b.id}" ${o.assignedDeliveryBoyId === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : ''}
@@ -1540,7 +1568,7 @@ function peBarHTML(c) {
 }
 function peResHTML() {
   const q = PE.q.trim().toLowerCase(); if (!q) return '';
-  const l = S.items.filter(i => itemHay(i).includes(q)).slice(0, 8);
+  const l = S.items.filter(i => itemPrefix(i, q)).slice(0, 8);
   return l.map(i => `<div class="border rounded-lg p-2 text-sm bg-white"><div class="font-semibold truncate">${esc(i.name)} <span class="text-xs text-slate-400">${esc(i.color)}</span></div><div class="flex flex-wrap gap-1 mt-1">${variantsOf(i).length ? variantsOf(i).map(v => `<button class="sz" onclick="A.peAddKey('${i.id}','${v.id}')">＋ ${esc(v.label)} · ${esc(v.barcode)}</button>`).join('') : `<button class="sz" onclick="A.peAddKey('${i.id}','')">＋ Add ${esc(i.sku)}</button>`}</div></div>`).join('') || '<div class="text-xs text-slate-400 p-1">No product found — use “+ New Product”</div>';
 }
 function peGridRefresh() { const g = $('#peGrid'); if (!g) return; g.innerHTML = peResHTML(); g.classList.toggle('hidden', !PE.q.trim()); }
@@ -1595,7 +1623,7 @@ A.peAddKey = (id, key) => { const it = S.items.find(x => x.id === id); if (it) p
 A.peScan = () => {                                      // barcode scan or name + Enter / Add
   const t = PE.q.trim(); if (!t) return; const code = t.toLowerCase(); let hit = null;
   for (const x of S.items) { if ((x.sku || '').toLowerCase() === code) { hit = { it: x, key: '' }; break; } const v = variantsOf(x).find(v => (v.barcode || '').toLowerCase() === code); if (v) { hit = { it: x, key: v.id }; break; } }
-  if (!hit) { const m = S.items.filter(x => itemHay(x).includes(code)); if (m.length === 1) hit = { it: m[0], key: '' }; else if (!m.length && looksBarcode(t)) return A.bcAssign(t, 'pur'); else return toast(m.length ? 'Several products match — pick one from the list' : 'Product not found — use “+ New Product”', m.length ? 'info' : 'err'); }
+  if (!hit) { const m = S.items.filter(x => itemPrefix(x, code)); if (m.length === 1) hit = { it: m[0], key: '' }; else if (!m.length && looksBarcode(t)) return A.bcAssign(t, 'pur'); else return toast(m.length ? 'Several products match — pick one from the list' : 'Product not found — use “+ New Product”', m.length ? 'info' : 'err'); }
   peAddLine(hit.it, hit.key);
 };
 A.peSet = (i, k, v) => {
@@ -1805,6 +1833,8 @@ PAGES.settings = () => {
     ${f('s_name', 'Store Name', s.storeName)}${f('s_tag', 'Tagline', s.tagline)}${f('s_addr', 'Address', s.address)}${f('s_ph', 'Phone', s.phone)}${f('s_em', 'Email', s.email)}${f('s_gst', 'GSTIN / License No.', s.gstin)}
     ${f('s_dc', 'Online Delivery Charge ₹', s.deliveryCharge, 'number')}${f('s_fd', 'Free Delivery above ₹ (0 = never)', s.freeDelivery, 'number')}${f('s_wa', 'WhatsApp number for orders (with country code)', s.whatsapp)}${f('s_ls', 'Low-stock alert threshold', s.lowStock, 'number')}${f('s_upi', 'UPI ID for the invoice QR (e.g. shop@upi) — leave empty for a plain amount QR', s.upiId)}
     <div class="md:col-span-2 rounded-xl border-2 border-indigo-200 bg-indigo-50 p-3"><label class="${LBL}">🏪 Business type</label><div class="font-semibold">${bizOf().icon} ${bizOf().name}</div><div class="text-xs text-slate-500">Set by your software provider — contact support to change it.</div><label class="flex items-center gap-2 text-xs mt-2"><input id="s_bizcats" type="checkbox"> Also add this business's starter categories</label></div>
+    <div class="md:col-span-2 rounded-xl border-2 border-emerald-200 bg-emerald-50 p-3"><div class="font-semibold text-sm mb-1">📲 Your UPI payment (used on YOUR online store checkout &amp; by YOUR delivery boys)</div><div class="text-xs text-slate-600 mb-2">The UPI ID above is shown only to customers and delivery boys of this store. Add the name customers will see in their UPI app and, optionally, your own QR image.</div>
+      <div class="grid md:grid-cols-2 gap-3">${f('s_upin', 'Merchant / display name shown in the UPI app', s.upiName || s.storeName)}<div><label class="${LBL}">Your QR code image (optional)</label><input id="s_upiq" type="file" accept="image/*" class="${IN}" onchange="A.upiQrPick(this)"><div id="s_upiqp" class="mt-1">${upiQrPrev(s.upiQr)}</div></div></div></div>
     <div class="md:col-span-2 rounded-xl border-2 border-sky-200 bg-sky-50 p-3"><div class="font-semibold text-sm mb-2">🏦 Bank details (printed on invoices &amp; sent with payment requests)</div><div class="grid md:grid-cols-2 gap-3">${f('s_bk_hold', 'Account holder name', s.bankHolder)}${f('s_bk_name', 'Bank &amp; branch', s.bankName)}${f('s_bk_acc', 'Account number', s.bankAcc)}${f('s_bk_ifsc', 'IFSC code', s.bankIfsc)}</div><label class="flex items-center gap-2 text-sm font-semibold mt-2"><input id="s_bk_show" type="checkbox" ${s.showBank ? 'checked' : ''}> Print bank details on invoices</label></div>
     <div class="md:col-span-2 rounded-xl border-2 border-amber-200 bg-amber-50 p-3"><div class="font-semibold text-sm mb-2">↩ Online-store returns</div><div class="flex flex-wrap items-center gap-4"><label class="flex items-center gap-2 text-sm font-semibold"><input id="s_ret" type="checkbox" ${s.returnsOn ? 'checked' : ''}> Allow customers to request returns (ON / OFF)</label><label class="text-sm">Return window (days after delivery) <input id="s_retd" type="number" min="1" class="border rounded w-20 px-2 py-1" value="${num(s.returnDays) || 7}"></label></div><div class="mt-2"><label class="${LBL}">Return policy shown to customers</label><textarea id="s_retp" rows="2" class="${IN}">${esc(s.returnPolicy)}</textarea></div></div>
     <div><label class="${LBL}">Default invoice format</label><select id="s_fmt" class="${IN}">${paperOpts(s.invoiceFormat)}</select></div>
@@ -1815,11 +1845,12 @@ PAGES.settings = () => {
   };
 };
 A.setSave = () => run(async () => {
-  const d = { storeName: val('s_name').trim() || 'My Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), pickup: chk('s_pk'), footer: val('s_ft'), bizType: bizKey(), bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim() };
+  const d = { storeName: val('s_name').trim() || 'My Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), upiName: val('s_upin').trim(), upiQr: S.upiQrDraft !== undefined ? S.upiQrDraft : (S.settings.upiQr || ''), pickup: chk('s_pk'), footer: val('s_ft'), bizType: bizKey(), bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim() };
+  if (d.upiId && !/^[A-Za-z0-9._\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$/.test(d.upiId)) throw new Error('Enter a valid UPI ID, e.g. shop@upi');
   if (chk('s_bizcats')) d.categories = [...new Set([...(S.settings.categories || []), ...BIZ[d.bizType].cats])];
   await setDoc(sdoc('meta', 'settings'), d, { merge: true });
-  await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp, returnsOn: d.returnsOn, returnDays: d.returnDays, returnPolicy: d.returnPolicy, bizType: d.bizType });
-  Object.assign(S.settings, d); applyBiz();
+  await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp, returnsOn: d.returnsOn, returnDays: d.returnDays, returnPolicy: d.returnPolicy, bizType: d.bizType, upiId: d.upiId, upiName: d.upiName || d.storeName, upiQr: d.upiQr });
+  S.upiQrDraft = undefined; Object.assign(S.settings, d); applyBiz();
   toast('Settings saved & store updated');
 });
 const COLS = ['items', 'customers', 'suppliers', 'sales', 'returns', 'purchases', 'expenses', 'online_orders', 'dues_payments', 'supplier_payments', 'cash', 'stock_log', 'users'];
@@ -1844,19 +1875,16 @@ function renderDelivery() {
   const oc = o => `<div class="bg-white rounded-2xl shadow p-4"><div class="flex justify-between"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div>
     <div class="mt-2"><div class="font-semibold">${esc(o.customer?.name)}</div><div class="text-sm text-slate-600">${esc(o.customer?.address)}${o.customer?.pin ? ' — PIN ' + esc(o.customer.pin) : ''}</div></div>
     <div class="mt-2 divide-y">${o.lines.map(x => `<div class="flex items-center gap-2 py-1">${x.photo ? thumbImg(x.photo, 'w-10 h-10') : ''}<div class="text-sm">${esc(x.name)} (${esc(x.vlabel || sizeLabel(x.size))}) × ${x.qty}</div></div>`).join('')}</div>
-    <div class="mt-2 text-sm">Collect: <b class="text-lg text-indigo-700">${o.payMode === 'Prepaid' ? '₹0 (prepaid)' : money(o.total)}</b> <span class="text-slate-500">(COD)</span></div>
+    <div class="mt-2 text-sm">Collect: ${o.upiPaid ? `<b class="text-lg text-emerald-700">₹0 — paid online ✔</b>${o.upiUtr ? ` <span class="text-xs text-slate-500">UTR ${esc(o.upiUtr)}</span>` : ''}` : `<b class="text-lg text-indigo-700">${o.payMode === 'Prepaid' ? '₹0 (prepaid)' : money(o.total)}</b> <span class="text-slate-500">(${o.payMode === 'Prepaid' ? 'online' : 'COD'})</span>`}${o.payMethod === 'upi' && !o.payVerified && o.payMode !== 'Prepaid' ? ' <span class="chip bg-amber-100 text-amber-700">customer says UPI paid — shop verifying</span>' : ''}</div>
     ${o.note ? `<div class="text-xs italic mt-1">“${esc(o.note)}”</div>` : ''}
     <div class="grid grid-cols-2 gap-2 mt-3"><a class="${BP} text-center py-3" href="tel:${esc(o.customer?.phone)}">📞 Call</a><a class="${BG} text-center py-3" target="_blank" href="${maps(o.customer?.address)}">📍 Map</a></div>
     ${o.status === 'Confirmed' || o.status === 'Pending' ? `<button class="${BP} w-full mt-2 py-3" onclick="A.dStart('${o.id}')">🛵 Start / Out for Delivery</button>` : ''}
-    ${o.status === 'Out for Delivery' ? `<div class="grid grid-cols-2 gap-2 mt-2"><button class="${BGR} py-3" onclick="A.dDone('${o.id}')">✔ Delivered</button><button class="${BR} py-3" onclick="A.dFail('${o.id}')">✖ Failed / Return</button></div>` : ''}
+    ${o.status === 'Out for Delivery' ? `${o.payMode === 'COD' && !o.upiPaid ? `<button class="${BG} w-full mt-2 py-3 !bg-emerald-50 !text-emerald-700 border border-emerald-300" onclick="A.dQr('${o.id}')">📲 Collect Online Payment (QR)</button>` : ''}<div class="text-xs text-slate-500 mt-2">🔐 The customer has the delivery OTP — ask for it when handing over.</div><div class="grid grid-cols-2 gap-2 mt-1"><button class="${BGR} py-3" onclick="A.dDone('${o.id}')">🔐 Enter OTP &amp; Deliver</button><button class="${BR} py-3" onclick="A.dFail('${o.id}')">✖ Failed / Return</button></div>` : ''}
     ${o.status === 'Delivered' ? `<div class="text-sm text-emerald-700 mt-2">Collected ${money(o.collected)} (${esc(o.payMode)})</div>` : ''}${o.deliveryNote ? `<div class="text-sm text-red-600 mt-1">${esc(o.deliveryNote)}</div>` : ''}</div>`;
   $('#app').innerHTML = `<div class="min-h-screen bg-slate-100 pb-10"><header class="bg-indigo-700 text-white px-4 py-3 flex justify-between items-center sticky top-0 z-30"><div><div class="font-bold">🛵 ${esc(S.user.name)}</div><div class="text-xs opacity-80">${esc(S.settings.storeName)} • Delivery</div></div><button class="${BTN} bg-white/20" onclick="A.logout()">Logout</button></header>
   <div class="p-3 max-w-xl mx-auto space-y-3"><div class="grid grid-cols-3 gap-2 text-center"><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-xl font-bold text-sky-600">${active.length}</div><div class="text-xs text-slate-500">Pending</div></div><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-xl font-bold text-emerald-600">${dt.length}</div><div class="text-xs text-slate-500">Delivered today</div></div><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-lg font-bold text-indigo-700">${money(sum(dt.filter(o => o.payMode === 'Cash'), o => o.collected))}</div><div class="text-xs text-slate-500">Cash today</div></div></div>
   <h3 class="font-bold pt-2">Active Orders</h3>${active.map(oc).join('') || '<div class="text-center text-slate-400 py-6">No active orders</div>'}<h3 class="font-bold pt-2">History</h3>${done.slice(0, 30).map(oc).join('') || '<div class="text-center text-slate-400">—</div>'}</div></div>`;
 }
-A.dStart = id => run(async () => { await updateDoc(sdoc('online_orders', id), { status: 'Out for Delivery', updatedAt: Date.now() }); toast('Marked out for delivery'); });
-A.dDone = id => { const o = S.orders.find(x => x.id === id); modal('Delivered — ' + esc(o.no), `<div class="space-y-3"><div><label class="${LBL}">Amount collected ₹</label><input id="dd_a" type="number" class="${IN}" value="${num(o.total)}"></div><div><label class="${LBL}">Payment mode</label><select id="dd_m" class="${IN}"><option>Cash</option><option>UPI</option><option>Card</option><option value="Prepaid">Already paid (₹0)</option></select></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BGR}" onclick="A.dDoneSave('${id}')">Confirm</button></div>`); };
-A.dDoneSave = id => run(async () => { const m = val('dd_m'); await updateDoc(sdoc('online_orders', id), { status: 'Delivered', collected: m === 'Prepaid' ? 0 : num(val('dd_a')), payMode: m, deliveredAt: Date.now(), deliveredDate: today(), needsFinalize: true, updatedAt: Date.now() }); closeModal(); toast('Delivery recorded'); });
 A.dFail = id => modal('Failed / Returned', `<label class="${LBL}">Reason</label><textarea id="df_n" rows="3" class="${IN}" placeholder="Customer not reachable, refused, wrong address..."></textarea><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BR}" onclick="A.dFailSave('${id}')">Confirm</button></div>`);
 A.dFailSave = id => run(async () => { await updateDoc(sdoc('online_orders', id), { status: 'Failed/Returned', deliveryNote: val('df_n'), updatedAt: Date.now() }); closeModal(); toast('Marked failed/returned'); });
 
@@ -1934,18 +1962,20 @@ A.shCheckout = () => {
   modal('Checkout', `<div class="space-y-3"><div class="flex gap-2"><label class="flex-1 border rounded-lg p-2 text-sm"><input type="radio" name="ot" value="delivery" checked onchange="A.shTot()"> 🛵 Home Delivery</label>${st.pickup ? `<label class="flex-1 border rounded-lg p-2 text-sm"><input type="radio" name="ot" value="pickup" onchange="A.shTot()"> 🏪 Store Pickup</label>` : ''}</div>
   <div><label class="${LBL}">Your Name *</label><input id="co_n" class="${IN}" value="${esc(saved.n)}"></div><div><label class="${LBL}">Mobile Number *</label><input id="co_p" type="tel" class="${IN}" value="${esc(saved.p)}"></div>
   <div id="co_ab" class="space-y-3"><div><label class="${LBL}">Delivery Address *</label><textarea id="co_a" rows="2" class="${IN}">${esc(saved.a)}</textarea></div><div><label class="${LBL}">Pin Code * (6 digits)</label><input id="co_pin" inputmode="numeric" maxlength="6" class="${IN}" value="${esc(saved.pin)}" placeholder="e.g. 734001"></div></div><div><label class="${LBL}">Note (optional)</label><input id="co_nt" class="${IN}"></div>
-  <div id="co_tot" class="bg-slate-50 rounded-lg p-3 text-sm"></div><div class="text-xs text-slate-500">Payment: Cash / UPI on delivery or pickup.</div><div id="co_otpBox" class="hidden"><label class="${LBL}">Enter the OTP sent on WhatsApp to verify your mobile</label><input id="co_otp" inputmode="numeric" maxlength="6" class="${IN}"></div>
+  <div id="co_tot" class="bg-slate-50 rounded-lg p-3 text-sm"></div>${shPayBlock()}<div id="co_otpBox" class="hidden"><label class="${LBL}">Enter the OTP sent on WhatsApp to verify your mobile</label><input id="co_otp" inputmode="numeric" maxlength="6" class="${IN}"></div>
   <button class="${BGR} w-full py-3" onclick="A.shPlace()">Place Order</button></div>`);
   A.shTot();
 };
 const otype = () => document.querySelector('input[name=ot]:checked')?.value || 'delivery';
-A.shTot = () => { const t = shTotals(otype()); $('#co_ab').style.display = otype() === 'pickup' ? 'none' : ''; $('#co_tot').innerHTML = `<div class="flex justify-between"><span>Subtotal</span><span>${money(t.sub)}</span></div><div class="flex justify-between"><span>Delivery</span><span>${t.delivery ? money(t.delivery) : 'FREE'}</span></div><div class="flex justify-between font-bold text-base"><span>Total</span><span>${money(t.total)}</span></div>`; };
+A.shTot = () => { setTimeout(() => A.shPm && A.shPm(), 0); const t = shTotals(otype()); $('#co_ab').style.display = otype() === 'pickup' ? 'none' : ''; $('#co_tot').innerHTML = `<div class="flex justify-between"><span>Subtotal</span><span>${money(t.sub)}</span></div><div class="flex justify-between"><span>Delivery</span><span>${t.delivery ? money(t.delivery) : 'FREE'}</span></div><div class="flex justify-between font-bold text-base"><span>Total</span><span>${money(t.total)}</span></div>`; };
 A.shPlace = () => run(async () => {
   const type = otype(), name = val('co_n').trim(), phone = val('co_p').trim(), addr = val('co_a').trim(), pin = val('co_pin').trim();
   if (!name || !/^\+?\d[\d\s-]{8,14}$/.test(phone)) throw new Error('Enter your name and a valid mobile number');
   if (type === 'delivery' && addr.length < 8) throw new Error('Enter full delivery address');
   if (type === 'delivery' && !/^\d{6}$/.test(pin)) throw new Error('Enter a valid 6-digit Pin Code');
   const { lines } = cartCalc(); if (!lines.length) throw new Error('Cart is empty');
+  const pmeth = document.querySelector('input[name=pm]:checked')?.value === 'upi' && SH.st.upiId ? 'upi' : 'cod', utr = val('co_utr').trim(); let shot = '';
+  if (pmeth === 'upi') { if (utr && !/^[A-Za-z0-9]{6,30}$/.test(utr)) throw new Error('Enter a valid UTR / transaction reference (6–30 letters or digits) or leave it empty'); const sf = $('#co_shot')?.files?.[0]; if (sf) shot = await compressImage(sf, 700, 90000); }
   if (waOn('otp') && SH.wa !== false) {                              // buyer mobile verification (OTP through the public relay)
     const p10 = phone.replace(/\D/g, '').slice(-10);
     if (SH.verified !== p10) {
@@ -1957,7 +1987,7 @@ A.shPlace = () => run(async () => {
   }
   lines.forEach(l => { if (shStock(l.it, l.size) < l.qty) throw new Error(`${l.it.name} (${vLabel(l.it, l.size)}) is no longer available in that quantity`); });
   const t = shTotals(type), no = 'ON' + dkey().replace(/-/g, '').slice(2) + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', date: today(), ts: Date.now(), storeId: SID, buyerPhone: phone.replace(/\D/g, '').slice(-10) };
+  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', payMethod: pmeth, ...(pmeth === 'upi' ? { upiUtr: utr, payShot: shot, payVerified: false, upiVpa: String(SH.st.upiId || '') } : {}), date: today(), ts: Date.now(), storeId: SID, buyerPhone: phone.replace(/\D/g, '').slice(-10) };
   const oref = await addDoc(scol('online_orders'), order); notifyOrder(order); try { const l = MYO(); l.unshift({ id: oref.id, no, ts: order.ts }); localStorage.setItem('myOrders_' + SID, JSON.stringify(l.slice(0, 30))); } catch (e) { }
   try { localStorage.setItem('shopCust', JSON.stringify({ n: name, p: phone, a: addr, pin })); } catch (e) { }
   SH.cart = []; saveCart(); shopRefresh();
@@ -2291,7 +2321,7 @@ const limitMsg = what => `Your plan allows only ${what === 'products' ? num(S.st
 const upgradeNotice = k => toast('🔒 ' + featName(k) + ' is not included in your ' + (S.store?.planName || '') + ' plan. Please upgrade.', 'err');
 const featLockHTML = k => card(`<div class="text-center py-10"><div class="text-5xl">🔒</div><div class="text-lg font-bold mt-2">${esc(featName(k))} is locked</div><p class="text-sm text-slate-500 mt-1">This feature is not included in your <b>${esc(S.store?.planName || '')}</b> plan.${isOwner() ? '' : ' Please ask the shop owner to upgrade.'}</p>${isOwner() ? `<button class="${BP} mt-4" onclick="A.renewForm()">Upgrade / Renew Plan</button>` : ''}</div>`);
 const navBtn = n => { const m = /^(\S+)\s+([\s\S]*)$/.exec(n.label) || [0, '•', n.label]; return `<button class="nav-btn" data-p="${n.id}" title="${esc(m[2])}" onclick="A.go('${n.id}')"><span class="nav-ic">${m[1]}</span><span class="nav-txt">${m[2]}</span>${n.f && S.store && !featOn(n.f) ? '<span class="ml-auto nav-txt">🔒</span>' : ''}${n.badge ? '<span id="bdg" class="ml-auto hidden bg-red-500 text-white text-xs rounded-full px-2 py-0.5 nav-txt"></span>' : ''}</button>`; };
-const NAV_GROUPS = [{ ids: ['dashboard', 'pos', 'sales', 'inventory', 'barcode'] }, { id: 'g1', name: '🏭 Purchase & Party', ids: ['suppliers', 'purchase', 'due'] }, { id: 'g2', name: '🛒 Online Store', ids: ['orders', 'delivery', 'retreq'] }, { id: 'g3', name: '📈 Accounts & Reports', ids: ['expenses', 'reports', 'gst'] }, { ids: ['users', 'settings'] }];
+const NAV_GROUPS = [{ ids: ['dashboard', 'pos', 'sales', 'inventory', 'barcode'] }, { id: 'g1', name: '🏭 Purchase & Party', ids: ['suppliers', 'purchase', 'due'] }, { id: 'g2', name: '🛒 Online Store', ids: ['orders', 'delivery', 'retreq'] }, { id: 'g3', name: '📈 Accounts & Reports', ids: ['expenses', 'reports', 'gst'] }, { ids: ['users', 'settings', 'wastore'] }];
 function navHTML(nav) {
   const shop = nav.filter(n => !n.super), main = nav.filter(n => n.super && n.grp !== 'system'), sys = nav.filter(n => n.super && n.grp === 'system');
   const hd = t => `<div class="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 nav-txt">${t}</div>`;
@@ -3070,7 +3100,7 @@ A.onlinePay = () => {
   const other = p.payMode === 'Multi' ? num(p.pay.cash) + num(p.pay.card) : 0, amt = Math.max(0, r2(c.total - other));
   if (amt <= 0) return toast('Nothing left to collect online', 'info');
   const cust = S.customers.find(x => x.id === p.cust), ph = p.waPhone || cust?.phone || '';
-  const link = upiLink(upi, st.storeName, amt, 'Bill ' + (p.memo || 'POS'));
+  const link = upiLink(upi, st.upiName || st.storeName, amt, 'Bill ' + (p.memo || 'POS'));
   modal('📲 Online Payment', `<div class="text-center space-y-2">
     <div class="text-sm text-slate-500">Customer scans with any UPI app (PhonePe / GPay / Paytm)</div>
     <div class="text-4xl font-extrabold text-emerald-700">${money(amt)}</div>
@@ -3397,7 +3427,7 @@ function posDeskHTML(c) {
 function posCardsHTML(c) {
   if (!c.lines.length) return `<div class="flex-1 text-center text-slate-400 py-10"><div class="text-4xl mb-1">📷</div>Scan a barcode or search an item to add it</div>`;
   return `<div class="flex-1 min-h-0 overflow-auto space-y-2">${c.lines.map((l, i) => `<div class="rounded-xl border bg-white p-2 ${HL.pos === l.itemId + '|' + l.size ? 'row-hl' : ''}"><div class="flex gap-2">${thumbImg(l.it.photo, 'w-12 h-12')}<div class="min-w-0 flex-1"><div class="font-semibold text-sm leading-tight">${esc(l.name || l.it.name)}</div><div class="text-[11px] text-slate-500">${esc(lineLbl(l, l.it.id ? l.it : null))} • Stock ${l.it.noStock ? '∞' : num(l.it.sizeStock?.[l.size])}</div></div><div class="text-right"><b id="la_${i}" class="text-base">${money(l.net)}</b><div id="ls_${i}" class="text-[10px] text-emerald-600">${savedTxt(l)}</div></div></div>
-    <div class="flex items-center gap-2 mt-2"><button class="${BG} !px-3" onclick="A.posQty(${i},-1)">−</button><input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-14 text-center py-1"><button class="${BG} !px-3" onclick="A.posQty(${i},1)">+</button><span class="text-xs text-slate-500 ml-1">₹</span><input type="number" min="0" value="${num(l.price)}" oninput="A.posLine(${i},'price',this.value)" class="border rounded w-20 px-1 py-1"><span class="flex-1"></span><button class="text-lg" onclick="A.posEdit(${i})">✏️</button><button class="text-lg text-red-500" onclick="A.posRm(${i})">🗑</button></div></div>`).join('')}</div>`;
+    <div class="flex items-center gap-2 mt-2"><button class="${BG} !px-3" onclick="A.posQty(${i},-1)">−</button><input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-14 text-center py-1"><button class="${BG} !px-3" onclick="A.posQty(${i},1)">+</button><span class="text-xs text-slate-500 ml-1">₹</span><input type="number" min="0" value="${num(l.price)}" oninput="A.posLine(${i},'price',this.value)" class="border rounded w-20 px-1 py-1"><span class="text-xs text-slate-500">Disc</span><input id="dv_${i}" type="number" min="0" step="any" value="${String(l.dtxt ?? '') ? pf(l.dtxt) : ''}" oninput="A.posDisc(${i})" class="border rounded w-14 px-1 py-1"><select id="du_${i}" onchange="A.posDisc(${i})" class="border rounded px-1 py-1"><option value="₹" ${String(l.dtxt ?? '').includes('%') ? '' : 'selected'}>₹</option><option value="%" ${String(l.dtxt ?? '').includes('%') ? 'selected' : ''}>%</option></select><span class="flex-1"></span><button class="text-lg" onclick="A.posEdit(${i})">✏️</button><button class="text-lg text-red-500" onclick="A.posRm(${i})">🗑</button></div></div>`).join('')}</div>`;
 }
 /* ---- Purchase columns ---- */
 const peDefs = () => {
@@ -3511,10 +3541,10 @@ A.shMy = async () => {
   const l = MYO(); modal('📦 My Orders', `<div id="mo_l" class="space-y-2"><div class="text-center text-slate-400 py-6">${l.length ? 'Loading…' : 'No orders from this phone yet.'}</div></div>`);
   if (!l.length) return;
   const out = [];
-  for (const m of l) { try { const d = await getDoc(sdoc('online_orders', m.id)); out.push(d.exists() ? { ...d.data(), _id: m.id } : { no: m.no, ts: m.ts, _gone: 1 }); } catch (e) { out.push({ no: m.no, ts: m.ts, _err: 1 }); } }
+  for (const m of l) { try { const d = await getDoc(sdoc('online_orders', m.id)); out.push(d.exists() ? { ...d.data(), _id: m.id, _otp: d.data().status === 'Out for Delivery' ? await shGetOtp(m.id) : '' } : { no: m.no, ts: m.ts, _gone: 1 }); } catch (e) { out.push({ no: m.no, ts: m.ts, _err: 1 }); } }
   const el = $('#mo_l'); if (!el) return;
   el.innerHTML = out.map(o => o._gone || o._err ? `<div class="border rounded-lg p-2 text-sm"><b>${esc(o.no)}</b> <span class="text-xs text-slate-400">${o._err ? 'status could not be loaded' : 'order not found'}</span></div>` :
-    `<div class="border rounded-lg p-3 text-sm"><div class="flex justify-between items-center"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)} • ${o.type === 'pickup' ? 'Store pickup' : 'Home delivery'}</div><div class="text-xs mt-1">${(o.lines || []).map(x => esc(x.name) + ' × ' + x.qty).join(', ')}</div>${o.deliveryNote ? `<div class="text-xs mt-1 text-slate-600">📝 ${esc(o.deliveryNote)}</div>` : ''}${o.status === 'Delivered' && retOk(o) ? `<button class="${BG} mt-2 !py-1" onclick="A.shRetForm('${esc(o.no)}','${esc(o.buyerPhone || '')}')">↩ Request return</button>` : ''}</div>`).join('') + (SH.st.whatsapp ? `<a class="${BGR} inline-block mt-2" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}">💬 Message the shop</a>` : '') + `<button class="${BG} mt-2 ml-2" onclick="A.shMy()">⟳ Refresh</button>`;
+    `<div class="border rounded-lg p-3 text-sm"><div class="flex justify-between items-center"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)} • ${o.type === 'pickup' ? 'Store pickup' : 'Home delivery'}</div><div class="text-xs mt-1">${(o.lines || []).map(x => esc(x.name) + ' × ' + x.qty).join(', ')}</div>${o.status === 'Out for Delivery' ? (o._otp ? `<div class="mt-2 rounded-lg bg-indigo-50 border border-indigo-200 p-2 text-center"><div class="text-[11px] text-slate-600">🔐 Your delivery OTP — tell it to the delivery person only when you receive the parcel</div><div class="text-3xl font-extrabold tracking-[.3em] text-indigo-700">${esc(o._otp)}</div></div>` : `<div class="text-xs mt-1 text-slate-500">🔐 Your delivery OTP was sent on WhatsApp. Verify your mobile (Track my order) to see it here.</div>`) : ''}${o.deliveryNote ? `<div class="text-xs mt-1 text-slate-600">📝 ${esc(o.deliveryNote)}</div>` : ''}${o.status === 'Delivered' && retOk(o) ? `<button class="${BG} mt-2 !py-1" onclick="A.shRetForm('${esc(o.no)}','${esc(o.buyerPhone || '')}')">↩ Request return</button>` : ''}</div>`).join('') + (SH.st.whatsapp ? `<a class="${BGR} inline-block mt-2" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}">💬 Message the shop</a>` : '') + `<button class="${BG} mt-2 ml-2" onclick="A.shMy()">⟳ Refresh</button>`;
 };
 
 /* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
@@ -3531,9 +3561,9 @@ A.back = () => { closeModal(); const p = hist.pop(); if (p) go0(p); };
 function topRowInner() {
   const ph = esc(PAYMENT.supportPhone || ''), w = PAYMENT.supportWhatsapp, d = S.store && !S.lock && S.user && !S.user.isDelivery ? daysLeft(S.store) : 99;
   const chip = d <= REMIND_DAYS ? `<span class="bg-amber-200 text-amber-900 rounded-full px-2 py-0.5 font-semibold whitespace-nowrap">⏰ <span class="hidden sm:inline">Subscription expires in </span>${d} day${d === 1 ? '' : 's'}${isOwner() ? ` <button class="underline font-bold ml-1" onclick="A.renewForm()">Renew Now</button>` : ''}</span>` : '';
-  return `<button class="tb-b" onclick="A.back()">← Back</button>${chip}<span class="flex-1"></span>${ph ? `<a class="tb-b !bg-white !text-indigo-700" href="tel:${ph}">🎧<span class="hidden sm:inline"> ${ph}</span> 📞</a>` : ''}${w ? `<button class="tb-b !bg-green-500 animate-pulse" onclick="A.complaintForm()">😟<span class="hidden sm:inline"> WhatsApp অভিযোগ</span> 💬</button>` : ''}<button class="tb-b !bg-red-600" title="Close app" onclick="A.closeApp()">✕</button>`;
+  return `<button class="tb-b" onclick="A.back()">← Back</button>${chip}<span class="flex-1"></span>${ph ? `<a class="tb-b !bg-white !text-indigo-700" href="tel:${ph}">🎧<span class="hidden sm:inline"> ${ph}</span> 📞</a>` : ''}${w ? `<button class="tb-b !bg-green-500 animate-pulse" onclick="A.complaintForm()">😟<span class="hidden sm:inline"> WhatsApp অভিযোগ</span> 💬</button>` : ''}<button class="tb-b" title="Minimise — the app stays open in the background; your bill and cart are kept" onclick="A.minApp()">—</button><button class="tb-b" id="tbMax" title="Full screen / restore" onclick="A.maxApp()">⛶</button><button class="tb-b !bg-red-600" title="Close app" onclick="A.closeApp()">✕</button>`;
 }
-function topBar() { return `<div id="topRow" class="flex items-center gap-1.5 px-2 py-0.5 bg-gradient-to-r from-indigo-600 via-fuchsia-600 to-rose-500 text-white text-xs">${topRowInner()}</div>`; }
+function topBar() { return `<div id="topRow" class="flex items-center gap-2 px-3 py-1.5 mt-1 bg-gradient-to-r from-indigo-600 via-fuchsia-600 to-rose-500 text-white text-sm" style="min-height:40px;padding-top:max(6px,env(safe-area-inset-top))">${topRowInner()}</div>`; }
 A.cashCalc = () => {
   const t = today(), m = cashMap(), c = m[t] || ZERO;
   const rows = [['আগের ক্যাশ (Opening)', openingCash(t, m)], ['+ ক্যাশ সেল', c.sales], ['+ কাস্টমার বাকি জমা (ক্যাশ)', c.due], ['− মাল কেনা', -c.pur], ['− সাপ্লায়ার পেমেন্ট', -c.sup], ['− খরচ', -c.exp], ['− রিটার্ন ফেরত', -c.ret], ['ড্রয়ারে মোট ক্যাশ', closingCash(t, m)]];
@@ -3576,3 +3606,301 @@ A.nameStyle = (k, v) => { PS[k] = v; bcTuneSave(); };
 const ps0 = printSettingsHTML; printSettingsHTML = (...a) => `<div class="p-2 flex flex-wrap gap-3 text-sm">
   <label>ইনভয়েসে স্টোর নামের সাইজ % <input type="number" min="60" max="250" step="10" class="border rounded w-20" value="${num(PS.nameSize) || 100}" onchange="A.nameStyle('nameSize',this.value)"></label>
   <label>জায়গা <select class="border rounded" onchange="A.nameStyle('nameAlign',this.value)">${['left', 'center', 'right'].map(v => `<option ${(PS.nameAlign || 'center') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>` + ps0(...a);
+
+
+/* =====================================================================
+   UPDATE 7 — top-bar minimise, cart clear / safe Back, store UPI, delivery OTP, per-store WhatsApp
+   (everything below is additive; earlier features are untouched)
+   ===================================================================== */
+
+/* ---------- 1. minimise / maximise (nothing is reloaded, so the bill and cart are kept) ---------- */
+A.minApp = () => {
+  try { if (document.fullscreenElement) { document.exitFullscreen(); return; } } catch (e) { }     // first leave full-screen
+  document.body.classList.add('app-min');
+  let p = $('#minPill'); if (!p) { p = document.createElement('div'); p.id = 'minPill'; p.onclick = () => A.restoreApp(); document.body.appendChild(p); }
+  const n = S.pos?.cart?.length || 0;
+  p.textContent = '🧾 ' + (S.settings?.storeName || 'Rak Book') + (n ? ' • ' + n + ' item(s) in cart' : '') + ' — tap to restore';
+};
+A.restoreApp = () => { document.body.classList.remove('app-min'); const p = $('#minPill'); if (p) p.remove(); const q = $('#posQ'); if (q && S.page === 'pos') q.focus(); };
+A.maxApp = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else (document.documentElement.requestFullscreen || (() => Promise.reject()))().catch(() => toast('Full screen is not allowed by this browser', 'info')); } catch (e) { } };
+document.addEventListener('fullscreenchange', () => { const b = $('#tbMax'); if (b) b.textContent = document.fullscreenElement ? '🗗' : '⛶'; });
+
+/* ---------- 3. clear cart + safe Back ---------- */
+A.posClearCart = () => {
+  const c = posCalc(); if (!c.lines.length) return toast('The cart is already empty', 'info');
+  modal('🗑 Clear the whole cart?', `<div class="text-center space-y-3"><div class="text-sm">${c.lines.length} line(s) • ${c.qty} pcs • <b>${money(c.total)}</b> will be removed and every total reset to ₹0.${S.pos.editId ? '<br><span class="text-amber-700">You are editing an old bill — clearing also stops that edit.</span>' : ''}</div><div class="flex gap-2 justify-center"><button class="${BG}" onclick="A.closeModal()">No, keep it</button><button class="${BR}" onclick="A.posClearCartGo()">Yes, clear cart</button></div></div>`);
+};
+A.posClearCartGo = () => { closeModal(); A.posClear(); toast('Cart cleared'); const q = $('#posQ'); if (q) q.focus(); };
+const backGo = () => { const p = hist.pop(); if (p) return go0(p); const nav = navAllowed(); go0(nav.find(n => n.id === 'dashboard') ? 'dashboard' : nav[0]?.id || 'dashboard'); };
+A.back = () => {
+  closeModal();
+  if (S.page === 'pos' && S.pos.cart.length) return modal('Items are still in the cart', `<div class="space-y-3"><div class="text-sm text-slate-600">${S.pos.cart.length} line(s) • <b>${money(posCalc().total)}</b> — what should happen to this bill?</div>
+    <button class="${BR} w-full py-3" onclick="A.backLeave('clear')">🗑 Leave &amp; Clear Cart</button>
+    <button class="${BP} w-full py-3" onclick="A.backLeave('hold')">⏸ Save as Hold / Draft, then leave</button>
+    <button class="${BG} w-full py-3" onclick="A.closeModal()">Stay on this bill</button></div>`);
+  backGo();
+};
+A.backLeave = mode => {
+  if (mode === 'hold') {
+    if (S.pos.editId) return toast('Save or stop editing the old bill first (or choose Leave & Clear Cart)', 'err');
+    const l = heldBills(); l.unshift(holdSnapshot('')); LS.set(heldKey(), l.slice(0, 50)); toast('Bill saved in Held Bills');
+  }
+  closeModal(); A.posClear(); backGo();
+};
+
+/* ---------- 4. barcode: live duplicate warning while typing / scanning ---------- */
+A.skuCheck = (el, id) => {
+  const c = String(el.value || '').trim(); if (!c) return;
+  try { checkBarcode(c, '', usedCodes(id || '')); el.classList.remove('border-red-500', 'ring-2', 'ring-red-400'); }
+  catch (e) { toast(e.message, 'err'); el.classList.add('border-red-500', 'ring-2', 'ring-red-400'); }
+};
+
+/* ---------- 6. store-specific UPI (online store checkout) ---------- */
+const upiQrPrev = src => src ? `<div class="flex items-center gap-2"><img src="${esc(src)}" class="h-20 rounded border bg-white" alt="QR"><button type="button" class="${BR} !py-1" onclick="A.upiQrClear()">Remove</button></div>` : '<span class="text-xs text-slate-400">No image uploaded</span>';
+A.upiQrPick = input => run(async () => { const f = input.files && input.files[0]; if (!f) return; S.upiQrDraft = await compressImage(f, 500, 60000); const e = $('#s_upiqp'); if (e) e.innerHTML = upiQrPrev(S.upiQrDraft); });
+A.upiQrClear = () => { S.upiQrDraft = ''; const e = $('#s_upiqp'); if (e) e.innerHTML = upiQrPrev(''); const f = $('#s_upiq'); if (f) f.value = ''; };
+function shPayBlock() {
+  const st = SH.st; if (!String(st.upiId || '').trim() && !st.upiQr) return '<div class="text-xs text-slate-500">Payment: Cash / UPI on delivery or pickup.</div>';
+  return `<div class="border rounded-lg p-2 space-y-2"><div class="text-xs font-semibold">Payment method</div>
+    <label class="flex items-center gap-2 text-sm"><input type="radio" name="pm" value="cod" checked onchange="A.shPm()"> 💵 Pay on delivery / pickup</label>
+    <label class="flex items-center gap-2 text-sm"><input type="radio" name="pm" value="upi" onchange="A.shPm()"> 📲 Pay now by UPI</label><div id="co_upi" class="hidden space-y-2"></div></div>`;
+}
+A.shPm = () => {
+  const box = $('#co_upi'); if (!box) return; const on = document.querySelector('input[name=pm]:checked')?.value === 'upi';
+  box.classList.toggle('hidden', !on); if (!on) return;
+  const st = SH.st, upi = String(st.upiId || '').trim(), nm = st.upiName || st.storeName, t = shTotals(otype()).total, keep = val('co_utr');
+  const link = upi ? upiLink(upi, nm, t, 'Order at ' + st.storeName) : '';
+  box.innerHTML = `<div class="text-center space-y-2"><div class="text-xs text-slate-500">Pay exactly <b class="text-base text-emerald-700">${money(t)}</b> to <b>${esc(nm)}</b></div>
+    ${upi ? `<div class="inline-block bg-white border-4 border-indigo-200 rounded-xl p-2">${qrImg(link, 200) || ''}</div><div class="text-xs">UPI ID: <b>${esc(upi)}</b> <button type="button" class="${BG} !py-0.5 !px-2 ml-1" onclick="A.cpv('${esc(upi)}')">Copy UPI ID</button></div><a class="${BGR} inline-block" href="${esc(link)}">📱 Pay via UPI App</a>`
+      : `<img src="${esc(st.upiQr)}" class="mx-auto max-w-[220px] rounded-lg border" alt="UPI QR"><div class="text-xs text-slate-500">Scan with any UPI app and enter ${money(t)}</div>`}</div>
+    <div><label class="${LBL}">UTR / Transaction reference (optional)</label><input id="co_utr" class="${IN}" maxlength="30" autocomplete="off" placeholder="e.g. 412345678901" value="${esc(keep)}"></div>
+    <div><label class="${LBL}">Payment screenshot (optional)</label><input id="co_shot" type="file" accept="image/*" class="${IN}"></div><div class="text-[11px] text-slate-500">The shop checks your payment before the order is delivered.</div>`;
+};
+function upiPayLine(o) {
+  if (o.payMethod !== 'upi' && !o.upiPaid) return '';
+  const bits = [];
+  if (o.payMethod === 'upi') bits.push(`📲 Customer chose <b>UPI</b>${o.upiUtr ? ' • UTR <b>' + esc(o.upiUtr) + '</b>' : ' • no UTR given'}`);
+  if (o.upiPaid) bits.push(`✅ Delivery boy collected it online${o.payMethod !== 'upi' && o.upiUtr ? ' • UTR <b>' + esc(o.upiUtr) + '</b>' : ''}`);
+  const shot = o.payShot ? `<img src="${esc(o.payShot)}" data-zoom="1" title="Click to zoom" class="w-10 h-10 rounded object-cover inline-block ml-1 cursor-zoom-in align-middle">` : '';
+  const ver = o.payMethod === 'upi' && !o.payVerified && o.payMode !== 'Prepaid' && can('canManageOrders') ? `<button class="${BGR} !py-0.5 !px-2 ml-1" onclick="A.upiVerify('${o.id}')">✔ Verify payment</button>` : (o.payVerified ? ' <span class="chip bg-emerald-100 text-emerald-700">verified</span>' : '');
+  return `<div class="text-xs mt-1 bg-emerald-50 border border-emerald-200 rounded p-1.5">${bits.join('<br>')}${shot}${ver}</div>`;
+}
+A.upiVerify = id => run(async () => { if (!can('canManageOrders')) throw new Error('No permission'); await updateDoc(sdoc('online_orders', id), { payMode: 'Prepaid', payVerified: true, payVerifiedAt: Date.now(), updatedAt: Date.now() }); toast('Payment verified — the delivery boy will collect ₹0'); });
+
+/* ---------- 7 + 8. delivery boy: UPI QR collection, OTP on "Out for Delivery", resend, verify ---------- */
+const genOtp = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+const otpDoc = (o, otp, resends, now) => ({ otp, orderNo: o.no, buyerPhone: o.buyerPhone || String(o.customer?.phone || '').replace(/\D/g, '').slice(-10), storeId: SID, resends, sentAt: now, createdAt: now });
+async function shGetOtp(id) { try { const d = await getDoc(sdoc('delivery_otps', id)); return d.exists() ? String(d.data().otp || '') : ''; } catch (e) { return ''; } }
+const OTP_COOLDOWN = 30, OTP_MAX_RESEND = 3;
+
+/* admin / staff changes the status */
+A.ordSt = (id, st) => run(async () => {
+  if (!can('canManageOrders')) throw new Error('No permission');
+  const o = S.orders.find(x => x.id === id), now = Date.now(); let otp = '';
+  if (st === 'Out for Delivery' && o && o.type !== 'pickup') {            // the OTP is created ONLY now, never when the order is placed
+    otp = genOtp(); await setDoc(sdoc('delivery_otps', id), otpDoc(o, otp, 0, now));
+    await updateDoc(sdoc('online_orders', id), { status: st, otpSentAt: now, otpResends: 0, updatedAt: now });
+  } else await updateDoc(sdoc('online_orders', id), { status: st, updatedAt: now });
+  toast('Order ' + st);
+  if (o) { if (st === 'Confirmed') waNotify('order_confirmed', o); else if (otp) waNotify('out_for_delivery', o, { otp }); }
+});
+A.deliveredSave = id => run(async () => {
+  const m = val('dl_m'), o = S.orders.find(x => x.id === id);
+  await updateDoc(sdoc('online_orders', id), { status: 'Delivered', collected: m === 'Prepaid' ? 0 : num(val('dl_a')), payMode: m, deliveredAt: Date.now(), deliveredDate: today(), needsFinalize: true, updatedAt: Date.now() });
+  closeModal(); toast('Marked delivered'); if (o) waNotify('delivered', o);
+});
+
+/* delivery boy: start the trip */
+A.dStart = id => run(async () => {
+  const o = S.orders.find(x => x.id === id); if (!o) return; const otp = genOtp(), now = Date.now(); let made = true;
+  try { await setDoc(sdoc('delivery_otps', id), otpDoc(o, otp, 0, now)); } catch (e) { made = false; console.warn('otp', e.message); }
+  await updateDoc(sdoc('online_orders', id), { status: 'Out for Delivery', ...(made ? { otpSentAt: now, otpResends: 0 } : {}), updatedAt: now });
+  toast(made ? 'Out for delivery — the OTP was sent to the customer' : 'Out for delivery — tap "Enter OTP & Deliver" → Send OTP', made ? 'ok' : 'info');
+  if (made) waNotify('out_for_delivery', o, { otp });
+});
+A.dResend = id => run(async () => {
+  const o = S.orders.find(x => x.id === id); if (!o) return; const n = num(o.otpResends), now = Date.now();
+  if (!o.otpSentAt) {                                                      // nothing sent yet (older order) → first OTP
+    const otp = genOtp(); await setDoc(sdoc('delivery_otps', id), otpDoc(o, otp, 0, now));
+    await updateDoc(sdoc('online_orders', id), { otpSentAt: now, otpResends: 0, updatedAt: now }); toast('OTP sent to the customer'); return waNotify('out_for_delivery', o, { otp });
+  }
+  if (n >= OTP_MAX_RESEND) throw new Error('Maximum ' + OTP_MAX_RESEND + ' resends reached for this order — ask the shop');
+  const left = OTP_COOLDOWN * 1000 - (now - num(o.otpSentAt)); if (left > 0) throw new Error('Please wait ' + Math.ceil(left / 1000) + ' s before resending');
+  const otp = genOtp();
+  await updateDoc(sdoc('delivery_otps', id), { otp, sentAt: now, resends: increment(1) });   // the old OTP stops working immediately
+  await updateDoc(sdoc('online_orders', id), { otpSentAt: now, otpResends: n + 1, updatedAt: now });
+  toast('A fresh OTP was sent to the customer'); waNotify('resend_otp', o, { otp });
+});
+A.dDone = id => {
+  const o = S.orders.find(x => x.id === id); if (!o) return;
+  const mode = o.upiPaid ? 'UPI' : o.payMode === 'Prepaid' ? 'Prepaid' : 'Cash', amt = o.payMode === 'Prepaid' ? 0 : num(o.total);
+  modal('Deliver — ' + esc(o.no), `<div class="space-y-3"><div class="grid grid-cols-2 gap-3"><div><label class="${LBL}">Amount collected ₹</label><input id="dd_a" type="number" class="${IN}" value="${amt}"></div><div><label class="${LBL}">Payment mode</label><select id="dd_m" class="${IN}">${[['Cash', 'Cash'], ['UPI', 'UPI'], ['Card', 'Card'], ['Prepaid', 'Already paid (₹0)']].map(([v, l]) => `<option value="${v}" ${v === mode ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    <div class="rounded-xl border-2 border-indigo-200 bg-indigo-50 p-3"><label class="${LBL}">🔐 Enter Customer OTP</label><input id="dd_otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" class="${IN} text-center text-xl tracking-[.4em] font-bold" placeholder="••••••" onkeydown="if(event.key==='Enter')A.dDoneSave('${id}')">
+      <div class="flex flex-wrap items-center gap-2 mt-2"><button id="dd_rs" type="button" class="${BG} !py-1.5" onclick="A.dResend('${id}')">…</button><span id="dd_ri" class="text-xs text-slate-500"></span></div>
+      <div id="dd_err" class="text-sm text-red-600 font-semibold mt-1"></div></div></div>
+    <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BGR}" onclick="A.dDoneSave('${id}')">✔ Verify &amp; Complete Delivery</button></div>`);
+  const tick = () => {
+    const b = $('#dd_rs'); if (!b) return false; const x = S.orders.find(y => y.id === id) || {}, n = num(x.otpResends), left = Math.max(0, OTP_COOLDOWN - Math.floor((Date.now() - num(x.otpSentAt)) / 1000));
+    b.disabled = !!x.otpSentAt && (left > 0 || n >= OTP_MAX_RESEND); b.style.opacity = b.disabled ? .5 : 1;
+    b.textContent = !x.otpSentAt ? '📨 Send OTP to customer' : n >= OTP_MAX_RESEND ? 'Resend limit reached' : left > 0 ? `🔁 Resend OTP (${left}s)` : '🔁 Resend OTP';
+    const i = $('#dd_ri'); if (i) i.textContent = x.otpSentAt ? `Resends used ${n}/${OTP_MAX_RESEND}` : ''; return true;
+  };
+  tick(); const iv = setInterval(() => { if (!tick()) clearInterval(iv); }, 1000);
+  setTimeout(() => { const e = $('#dd_otp'); if (e) e.focus(); }, 80);
+};
+const DLK = {};
+A.dDoneSave = async id => {
+  const o = S.orders.find(x => x.id === id); if (!o) return; const otp = val('dd_otp').trim(), err = m => { const e = $('#dd_err'); if (e) e.textContent = m; };
+  const L = DLK[id] || (DLK[id] = { fails: 0, until: 0 });
+  if (Date.now() < L.until) return err('Too many wrong attempts — wait ' + Math.ceil((L.until - Date.now()) / 1000) + ' s');
+  if (!o.otpSentAt) return err('No OTP has been sent for this order yet — tap "Send OTP to customer" first');
+  if (!/^\d{6}$/.test(otp)) return err('Enter the 6-digit OTP the customer received');
+  const m = val('dd_m'), now = Date.now(); busy(true);
+  try {
+    await updateDoc(sdoc('online_orders', id), { status: 'Delivered', collected: m === 'Prepaid' ? 0 : num(val('dd_a')), payMode: m, deliveredAt: now, deliveredDate: today(), needsFinalize: true, otpTry: otp, updatedAt: now });
+    closeModal(); toast('✅ OTP verified — delivery completed'); waNotify('delivered', o);
+  } catch (e) {
+    if (e?.code === 'permission-denied') { L.fails++; if (L.fails >= 5) { L.fails = 0; L.until = Date.now() + 60000; err('Too many wrong attempts — locked for 60 seconds'); } else err('❌ OTP does not match. Ask the customer for the latest OTP (the old one stops working after a resend).'); }
+    else err(friendly(e));
+  } finally { busy(false); }
+};
+/* UPI QR for cash-on-delivery orders: ONLY this store's UPI ID + the exact order amount */
+async function dStoreUpi() { if (WS.upiSid !== SID) { const d = await getDoc(sdoc('store_public', 'settings')); WS.upi = d.exists() ? d.data() : {}; WS.upiSid = SID; } return WS.upi; }
+A.dQr = id => run(async () => {
+  const o = S.orders.find(x => x.id === id); if (!o) return; const u = await dStoreUpi(), upi = String(u.upiId || '').trim();
+  if (!upi && !u.upiQr) throw new Error('This store has not added a UPI ID yet — collect cash or ask the shop');
+  const amt = num(o.total), nm = u.upiName || u.storeName || S.settings.storeName, link = upi ? upiLink(upi, nm, amt, 'Order ' + o.no) : '';
+  modal('📲 Collect online payment — ' + esc(o.no), `<div class="text-center space-y-2"><div class="text-4xl font-extrabold text-emerald-700">${money(amt)}</div>
+    ${upi ? `<div class="bg-white border-4 border-indigo-200 rounded-2xl p-3 inline-block">${qrImg(link, 240) || '<div class="p-6 text-red-600">QR library not loaded</div>'}</div><div class="text-xs text-slate-500">Pay to: <b>${esc(upi)}</b> • ${esc(nm)}</div>` : `<img src="${esc(u.upiQr)}" class="mx-auto max-w-[240px] rounded-lg border" alt="QR"><div class="text-xs text-amber-700">This QR has no fixed amount — customer must enter ${money(amt)}</div>`}
+    <div class="text-left border rounded-xl p-3 space-y-2 mt-2"><label class="flex items-center gap-2 font-semibold text-sm"><input id="dq_paid" type="checkbox" class="w-5 h-5"> Mark as Paid (Online)</label><div><label class="${LBL}">UTR / Transaction ID (optional)</label><input id="dq_utr" class="${IN}" maxlength="30" autocomplete="off"></div></div>
+    <div class="flex justify-end gap-2"><button class="${BG}" onclick="A.closeModal()">Close</button><button class="${BGR}" onclick="A.dQrSave('${id}')">Save</button></div></div>`);
+});
+A.dQrSave = id => run(async () => {
+  if (!chk('dq_paid')) return closeModal();
+  const o = S.orders.find(x => x.id === id), utr = val('dq_utr').trim(); if (utr && !/^[A-Za-z0-9]{6,30}$/.test(utr)) throw new Error('UTR must be 6–30 letters / digits');
+  await updateDoc(sdoc('online_orders', id), { upiPaid: true, upiUtr: utr, upiPaidAt: Date.now(), payMode: 'UPI', collected: num(o.total), updatedAt: Date.now() });
+  closeModal(); toast('Marked as paid online — now verify the OTP to finish');
+});
+
+/* ---------- 9. store-specific WhatsApp (settings, templates, API / click-to-chat, outbox for staff & delivery) ---------- */
+const WS = { cfg: null, sec: null, outbox: [], tray: [], upi: null, upiSid: '', busy: new Set() };
+const WA_KINDS = [['order_confirmed', '✅ Order Confirmed'], ['out_for_delivery', '🛵 Out for Delivery + OTP'], ['resend_otp', '🔁 Resend OTP'], ['bill_ready', '🧾 Bill / Invoice Ready'], ['delivered', '🎉 Delivery Successful']];
+const WA_DEF = {
+  order_confirmed: 'Hello {customer_name}, your order {order_id} at {store_name} is confirmed ✅\nAmount: {amount}\nThank you for shopping with us!',
+  out_for_delivery: 'Hello {customer_name}, your order {order_id} from {store_name} is out for delivery 🛵\nAmount: {amount}\nYour delivery OTP is *{otp}* — tell it to the delivery person only when you receive the parcel.',
+  resend_otp: 'Hello {customer_name}, your NEW delivery OTP for order {order_id} ({store_name}) is *{otp}*.\nThe earlier OTP no longer works.',
+  bill_ready: 'Hello {customer_name}, your bill {order_id} from {store_name} is ready.\nAmount: {amount}\nThank you, visit again 🙏',
+  delivered: 'Hello {customer_name}, your order {order_id} from {store_name} was delivered successfully ✅\nAmount: {amount}\nThank you for shopping with us!'
+};
+const waTpl = (kind, v) => String(WS.cfg?.tpl?.[kind] || WA_DEF[kind] || '').replace(/\{(customer_name|order_id|amount|otp|store_name)\}/g, (m, k) => v[k] ?? '');
+const waCanRead = () => !!S.user && !S.user.isDelivery && (isOwner() || can('canManageOrders') || can('canCreateBill'));
+
+/* encrypt the API secrets before they are stored (AES-GCM, key derived from this store's id + licence; never written to Firestore) */
+async function waKey() {
+  const enc = new TextEncoder(), base = await crypto.subtle.importKey('raw', enc.encode(SID + '|' + (S.store?.licenseId || '') + '|rakbook-wa-v1'), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: enc.encode('rakbook-wa-salt:' + SID), iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))), unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function waEnc(obj) { const iv = crypto.getRandomValues(new Uint8Array(12)), ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await waKey(), new TextEncoder().encode(JSON.stringify(obj))); return { iv: b64(iv), ct: b64(ct) }; }
+async function waDec(x) { return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(x.iv) }, await waKey(), unb64(x.ct)))); }
+const waApiReady = () => { const c = WS.cfg; if (!c || c.mode !== 'api' || !WS.sec) return false; return c.provider === 'gateway' ? !!(c.gatewayUrl && (WS.sec.gatewayKey || c.instanceId)) : !!(c.phoneNumberId && WS.sec.accessToken); };
+async function waApiSend(c, sec, phone, text) {
+  if (c.provider === 'gateway') {
+    const r = await fetch(c.gatewayUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(sec.gatewayKey ? { Authorization: 'Bearer ' + sec.gatewayKey } : {}) }, body: JSON.stringify({ instance_id: c.instanceId || undefined, token: sec.gatewayKey || undefined, api_key: sec.gatewayKey || undefined, to: phone, number: phone, phone, message: text, text }) });
+    if (!r.ok) throw new Error('Gateway error ' + r.status); return;
+  }
+  const r = await fetch('https://graph.facebook.com/v20.0/' + encodeURIComponent(c.phoneNumberId) + '/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sec.accessToken }, body: JSON.stringify({ messaging_product: 'whatsapp', to: phone, type: 'text', text: { body: text } }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error?.message || 'WhatsApp API error ' + r.status);
+}
+/* floating tray: one tap opens https://wa.me/<customer>?text=<ready message> (click-to-chat, zero cost) */
+function waTrayDraw() {
+  let el = $('#waTray'); if (!WS.tray.length) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'waTray'; el.className = 'fixed left-3 bottom-3 z-[96] space-y-2 w-80 max-w-[92vw]'; document.body.appendChild(el); }
+  el.innerHTML = WS.tray.map((t, i) => `<div class="bg-white border-2 border-emerald-500 rounded-xl shadow-xl p-2 text-sm"><div class="font-semibold">💬 ${esc(t.label)}</div><div class="text-xs text-slate-500 truncate">${esc(t.name || '')} ${esc(t.phone)}</div><div class="flex gap-2 mt-1"><button class="${BGR} !py-1 flex-1" onclick="A.waTraySend(${i})">Send via WhatsApp</button><button class="${BG} !py-1" title="Dismiss" onclick="A.waTrayDrop(${i})">✕</button></div></div>`).join('');
+}
+A.waTraySend = i => { const t = WS.tray[i]; if (!t) return; window.open(wa(t.phone, t.text), '_blank'); A.waTrayDrop(i); };
+A.waTrayDrop = i => { const t = WS.tray.splice(i, 1)[0]; if (t?.qid) deleteDoc(sdoc('wa_outbox', t.qid)).catch(() => { }); waTrayDraw(); };
+const waLabel = k => (WA_KINDS.find(x => x[0] === k) || [k, k])[1];
+
+/* every message goes out through THIS store's settings only */
+async function waNotify(kind, o, extra = {}) {
+  try {
+    if (WS.cfg?.on?.[kind] === false) return;
+    const phone = o.customer?.phone || o.customerPhone; if (!phone) return;
+    const vars = { customer_name: o.customer?.name || o.customerName || 'Customer', order_id: o.no || '', amount: money(o.total), otp: extra.otp || '', store_name: S.settings?.storeName || S.store?.storeName || '' };
+    if (!waCanRead()) {                                                                // delivery boy: queue it; the shop's dashboard sends it with the shop's own WhatsApp
+      await addDoc(scol('wa_outbox'), { kind, phone: waPhone(phone), vars, name: vars.customer_name, orderId: o.id || '', ts: Date.now(), storeId: SID }); return;
+    }
+    const text = waTpl(kind, vars);
+    if (waApiReady()) { try { await waApiSend(WS.cfg, WS.sec, waPhone(phone), text); return; } catch (e) { toast('WhatsApp API: ' + e.message + ' — use the green button to send it by click-to-chat', 'err'); } }
+    WS.tray.push({ label: waLabel(kind), phone: waPhone(phone), name: vars.customer_name, text }); waTrayDraw();
+  } catch (e) { console.warn('waNotify', e.message); }
+}
+async function waStoreBill(s, ph, link) {
+  const c = WS.cfg; if (!c || c.on?.bill_ready === false) return null;
+  const text = waTpl('bill_ready', { customer_name: s.customerName || 'Customer', order_id: s.no, amount: money(s.total), otp: '', store_name: S.settings.storeName }) + (link ? '\n' + link : '');
+  if (waApiReady()) { try { await waApiSend(c, WS.sec, waPhone(ph), text); return 'sent'; } catch (e) { toast('WhatsApp API: ' + e.message + ' — opening WhatsApp instead', 'info'); } }
+  return { text };
+}
+function waStoreListen() {
+  if (!S.user || S.user.isDelivery || !S.store || !waCanRead()) return;
+  dunsubs.push(onSnapshot(sdoc('wa_config', 'main'), async d => {
+    WS.cfg = d.exists() ? d.data() : null; WS.sec = null;
+    if (WS.cfg?.sec) { try { WS.sec = await waDec(WS.cfg.sec); } catch (e) { console.warn('WhatsApp secrets could not be decrypted', e.message); } }
+    const a = document.activeElement; if (S.page === 'wastore' && !$('#modal') && !(a && a.closest && a.closest('#content') && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) renderPage();
+  }, e => console.warn('wa_config', e.message)));
+  dunsubs.push(onSnapshot(scol('wa_outbox'), snap => {                                  // messages queued by delivery boys
+    WS.outbox = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => num(a.ts) - num(b.ts));
+    const ids = new Set(WS.outbox.map(x => x.id)); WS.tray = WS.tray.filter(t => !t.qid || ids.has(t.qid));
+    WS.outbox.forEach(q => {
+      if (WS.busy.has(q.id) || WS.tray.some(t => t.qid === q.id)) return;
+      const text = waTpl(q.kind, q.vars || {});
+      if (waApiReady() && isOwner()) { WS.busy.add(q.id); waApiSend(WS.cfg, WS.sec, q.phone, text).then(() => deleteDoc(sdoc('wa_outbox', q.id))).catch(e => { WS.busy.delete(q.id); WS.tray.push({ qid: q.id, label: waLabel(q.kind), phone: q.phone, name: q.name, text }); waTrayDraw(); console.warn(e.message); }); }
+      else WS.tray.push({ qid: q.id, label: waLabel(q.kind), phone: q.phone, name: q.name, text });
+    });
+    waTrayDraw();
+  }, e => console.warn('wa_outbox', e.message)));
+}
+
+PAGES.wastore = () => {
+  if (!featOn('whatsapp')) return { html: featLockHTML('whatsapp') };
+  const c = WS.cfg || {}, sec = WS.sec || {}, mode = c.mode || 'manual', prov = c.provider || 'meta', hasSec = !!c.sec;
+  const f = (id, l, v, t = 'text', ph = '') => `<div><label class="${LBL}">${l}</label><input id="${id}" type="${t}" class="${IN}" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="off"></div>`;
+  const html = title('💬 WhatsApp Integration', `<button class="${BP}" onclick="A.waStSave()">💾 Save</button>`) +
+    card(`<div class="font-semibold mb-1">How should this store send WhatsApp messages?</div><div class="text-xs text-slate-500 mb-3">These settings belong to <b>${esc(S.settings.storeName)}</b> only. Messages for your customers are never sent from another store's number.</div>
+      <label class="flex items-start gap-2 border rounded-xl p-3 mb-2 cursor-pointer"><input type="radio" name="wsm" value="manual" ${mode === 'manual' ? 'checked' : ''} onchange="A.waMode()" class="mt-1"><div><b>Option B — Click-to-Chat (free)</b><div class="text-xs text-slate-500">A green “Send via WhatsApp” button appears; one tap opens WhatsApp with the message already written (wa.me link).</div></div></label>
+      <label class="flex items-start gap-2 border rounded-xl p-3 cursor-pointer"><input type="radio" name="wsm" value="api" ${mode === 'api' ? 'checked' : ''} onchange="A.waMode()" class="mt-1"><div><b>Option A — Automated API</b><div class="text-xs text-slate-500">Your own WhatsApp Business Cloud API or a third-party gateway. Messages are sent automatically.</div></div></label>`, 'mb-4') +
+    card(`<div class="grid md:grid-cols-2 gap-3">${f('ws_ph', 'Your store WhatsApp number (with country code, e.g. 919876543210)', c.storePhone || S.settings.whatsapp || '', 'tel')}</div>
+      <div id="ws_api" class="${mode === 'api' ? '' : 'hidden'} mt-4 border-t pt-3"><div class="grid md:grid-cols-2 gap-3">
+        <div><label class="${LBL}">Provider</label><select id="ws_prov" class="${IN}" onchange="A.waMode()"><option value="meta" ${prov === 'meta' ? 'selected' : ''}>WhatsApp Business Cloud API (Meta)</option><option value="gateway" ${prov === 'gateway' ? 'selected' : ''}>Third-party gateway</option></select></div><div></div>
+        <div class="ws-meta ${prov === 'meta' ? '' : 'hidden'} md:col-span-2 grid md:grid-cols-2 gap-3">${f('ws_pid', 'Phone Number ID', c.phoneNumberId || '')}${f('ws_bid', 'Business Account ID', c.businessAccountId || '')}${f('ws_tok', 'Access Token', '', 'password', hasSec && sec.accessToken ? '•••••• saved — leave blank to keep' : 'paste token')}</div>
+        <div class="ws-gw ${prov === 'gateway' ? '' : 'hidden'} md:col-span-2 grid md:grid-cols-2 gap-3">${f('ws_gurl', 'Gateway send-message URL', c.gatewayUrl || '', 'url', 'https://…')}${f('ws_gin', 'Instance ID (if your gateway uses one)', c.instanceId || '')}${f('ws_gkey', 'Gateway API key', '', 'password', hasSec && sec.gatewayKey ? '•••••• saved — leave blank to keep' : 'paste key')}</div></div>
+        <div class="text-xs bg-amber-50 border border-amber-200 rounded-lg p-2 mt-3 text-amber-800">🔒 Tokens / keys are encrypted (AES-GCM) before they are saved, are readable only by this store's owner and order staff, and are never shown again. Meta only allows free-text messages inside a 24-hour customer window — for first contact use an approved template or click-to-chat.</div>
+        <div class="flex flex-wrap items-end gap-2 mt-3"><div class="flex-1 min-w-[200px]">${f('ws_test', 'Send a test message to', '', 'tel', '10-digit mobile')}</div><button class="${BGR}" onclick="A.waTest()">✉ Send Test Message</button></div></div>`, 'mb-4') +
+    card(`<div class="font-semibold mb-1">Message templates</div><div class="text-xs text-slate-500 mb-3">Placeholders: <code>{customer_name}</code> <code>{order_id}</code> <code>{amount}</code> <code>{otp}</code> <code>{store_name}</code></div>
+      <div class="space-y-3">${WA_KINDS.map(([k, l]) => `<div class="border rounded-xl p-3"><div class="flex items-center justify-between mb-1"><b class="text-sm">${l}</b><label class="text-xs flex items-center gap-1"><input type="checkbox" id="wsk_${k}" ${c.on?.[k] === false ? '' : 'checked'}> send</label></div><textarea id="wst_${k}" rows="3" class="${IN}">${esc(c.tpl?.[k] || WA_DEF[k])}</textarea><button class="text-xs text-indigo-600 mt-1" onclick="A.waTplReset('${k}')">Reset to default</button></div>`).join('')}</div>`, 'mb-4') +
+    card(`<div class="font-semibold mb-1">Waiting to be sent (${WS.outbox.length})</div><div class="text-xs text-slate-500 mb-2">Messages created by delivery boys (OTP, delivered…) arrive here and are sent with <b>your</b> WhatsApp — automatically in API mode, or by one tap in click-to-chat mode.</div>${WS.outbox.length ? WS.outbox.map(q => `<div class="flex items-center justify-between gap-2 border-t py-1 text-sm"><span>${esc(waLabel(q.kind))} • ${esc(q.name || '')} ${esc(q.phone)}</span><span class="text-xs text-slate-400">${fdt(q.ts)}</span></div>`).join('') : '<div class="text-sm text-slate-400">Nothing waiting.</div>'}`);
+  return { html };
+};
+A.waMode = () => {
+  const api = document.querySelector('input[name=wsm]:checked')?.value === 'api', prov = val('ws_prov');
+  $('#ws_api').classList.toggle('hidden', !api); document.querySelectorAll('.ws-meta').forEach(e => e.classList.toggle('hidden', prov !== 'meta')); document.querySelectorAll('.ws-gw').forEach(e => e.classList.toggle('hidden', prov !== 'gateway'));
+};
+A.waTplReset = k => { const e = $('#wst_' + k); if (e) e.value = WA_DEF[k]; };
+A.waStSave = () => run(async () => {
+  if (!isOwner()) throw new Error('Only the store owner can change WhatsApp settings');
+  const mode = document.querySelector('input[name=wsm]:checked')?.value === 'api' ? 'api' : 'manual', provider = val('ws_prov') || 'meta', old = WS.sec || {};
+  const sec = { accessToken: val('ws_tok').trim() || old.accessToken || '', gatewayKey: val('ws_gkey').trim() || old.gatewayKey || '' };
+  const storePhone = val('ws_ph').replace(/\D/g, ''); if (storePhone && storePhone.length < 10) throw new Error('Enter the store WhatsApp number with country code');
+  const gatewayUrl = val('ws_gurl').trim(); if (mode === 'api' && provider === 'gateway' && !/^https:\/\//i.test(gatewayUrl)) throw new Error('Gateway URL must start with https://');
+  if (mode === 'api' && provider === 'meta' && (!val('ws_pid').trim() || !sec.accessToken)) throw new Error('Phone Number ID and Access Token are required for the Cloud API');
+  const tpl = {}, on = {}; WA_KINDS.forEach(([k]) => { const t = val('wst_' + k).trim(); if (t && t !== WA_DEF[k]) tpl[k] = t; on[k] = chk('wsk_' + k); });
+  const d = { storeId: SID, mode, provider, storePhone, phoneNumberId: val('ws_pid').trim(), businessAccountId: val('ws_bid').trim(), instanceId: val('ws_gin').trim(), gatewayUrl, tpl, on, sec: (sec.accessToken || sec.gatewayKey) ? await waEnc(sec) : null, updatedAt: Date.now() };
+  await setDoc(sdoc('wa_config', 'main'), d); toast('WhatsApp settings saved');
+});
+A.waTest = () => run(async () => {
+  const ph = val('ws_test').replace(/\D/g, ''); if (ph.length < 10) throw new Error('Enter a mobile number for the test');
+  const text = `✅ Test message from ${S.settings.storeName} (Rak Book). WhatsApp integration is working.`;
+  if (!waApiReady()) { if (document.querySelector('input[name=wsm]:checked')?.value === 'api') throw new Error('Save your API settings first, then send the test'); window.open(wa(ph, text), '_blank'); return; }
+  await waApiSend(WS.cfg, WS.sec, waPhone(ph), text); toast('Test message sent');
+});
