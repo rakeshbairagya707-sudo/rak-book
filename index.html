@@ -81,6 +81,29 @@
   #zoom{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
   #zoom img{width:96vw;height:92vh;object-fit:contain}
   #zoom button{position:absolute;top:8px;right:16px;color:#fff;font-size:40px;line-height:1}
+
+  /* ---------- update 6: compact shell, grouped sidebar, phone layout ---------- */
+  .nav-btn{padding:6px 10px!important;font-size:13px;white-space:nowrap;gap:8px}
+  .nav-ic{width:20px;text-align:center;flex-shrink:0}
+  .grp-h{display:flex;align-items:center;gap:8px;width:100%;padding:6px 10px;border-radius:10px;font-size:13px;font-weight:700;color:#e2e8f0;margin-top:2px;white-space:nowrap}
+  .grp-h:hover{background:#334155}
+  .grp-b{margin-left:10px;padding-left:6px;border-left:1px solid #475569}
+  #side.mini{width:4.25rem!important}
+  #side.mini .nav-txt,#side.mini .side-info{display:none!important}
+  #side.mini .nav-btn,#side.mini .grp-h{justify-content:center;padding:8px 4px!important}
+  #side.mini .grp-b{margin-left:0;padding-left:0;border-left:0}
+  .tb-b{border-radius:999px;padding:1px 10px;background:rgba(255,255,255,.22);font-weight:600;white-space:nowrap}
+  .row-hl td{background:#fef08a!important;transition:background .6s}
+  .row-hl{background:#fef9c3}
+  @media (max-width:767px){
+    .desk-only{display:none!important}
+    #content{padding-bottom:72px}
+    #posBar{position:sticky;bottom:56px;z-index:20}
+    #side.mini{width:16rem!important}
+    #side.mini .nav-txt,#side.mini .side-info{display:revert!important}
+    #side.mini .nav-btn,#side.mini .grp-h{justify-content:flex-start;padding:6px 10px!important}
+  }
+  @media (min-width:1024px){body.fsmode{overflow:hidden}body.fsmode .fs-page{height:calc(100vh - 44px)}}
   @media print{
     html,body{background:#fff!important}
     body>*:not(#printArea){display:none!important}
@@ -96,6 +119,6 @@
   <div id="toasts" class="fixed top-3 right-3 z-[100] space-y-2 max-w-[90vw]"></div>
   <div id="loader" class="hidden fixed inset-0 z-[90] bg-white/60 flex items-center justify-center"><div class="spinner"></div></div>
   <div id="printArea"></div>
-  <script type="module" src="./app.js?v=4"></script>
+  <script type="module" src="./app.js?v=6"></script>
 </body>
 </html>

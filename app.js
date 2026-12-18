@@ -19,7 +19,9 @@ const OWNER_EMAIL = "rakeshbairagya707@gmail.com";        // SOFTWARE OWNER / SU
 const STAFF_DOMAIN = "staff.garmentpos.app";    // internal fake-email domain used for Login-ID based staff accounts
 const SUPER_ADMIN_EMAIL = OWNER_EMAIL.trim().toLowerCase();   // only this account sees the Admin / Subscription panel
 let REMIND_DAYS = 5;                          // show "subscription expiring" reminder this many days before expiryDate
-const FEATURES = [['pos', 'POS Billing'], ['barcode', 'Barcode Printing'], ['inventory', 'Inventory Management'], ['online', 'Online Store Link'], ['whatsapp', 'WhatsApp Receipt & Alerts'], ['staff', 'Multi-Staff Management'], ['reports', 'Advanced Reports']];
+const FEATURES = [['pos', 'POS Billing'], ['barcode', 'Barcode Printing'], ['inventory', 'Inventory Management'], ['online', 'Online Store Link'], ['whatsapp', 'WhatsApp Receipt & Alerts'], ['staff', 'Multi-Staff Management'], ['reports', 'Advanced Reports'], ['gst', 'GST Reports'], ['scan', 'Camera Barcode Scan'], ['onlinepay', 'Online Pay QR (customer & supplier)'], ['returns', 'Online Returns']];
+const NEWF = ['gst', 'scan', 'onlinepay', 'returns'];                // added later: plans saved before this keep them switched ON until you untick them
+const featVal = (f, k) => f && f[k] === undefined ? NEWF.includes(k) : !!(f && f[k]);
 const allFeat = on => Object.fromEntries(FEATURES.map(([k]) => [k, on]));
 const DEFAULT_PLANS = [                         // used until you save your own plans on the "Subscription Plans" page
   { name: 'Trial', days: 7, price: 0 }, { name: 'Monthly', days: 30, price: 499 }, { name: 'Quarterly', days: 90, price: 1299 },
@@ -117,7 +119,7 @@ function copyVal(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : 
 const LS = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v === null || v === undefined ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
 const DEF_PS = { paper: '', header: '', footer: 'Thank You! Visit Again', autoPrint: true, bcMode: 'die', bcSize: '50x25', bcCw: 50, bcCh: 25, bcCols: 2, bcGapH: 2, bcGapV: 2, bcMT: 8, bcML: 8, bcA4Cols: 3, bcFields: { store: true, name: true, variant: true, code: true, mrp: true, price: true } };
 let PS = { ...DEF_PS, ...LS.get('printSettings', {}) }; PS.bcFields = { ...DEF_PS.bcFields, ...(PS.bcFields || {}) };
-const VIEW = { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false, ...LS.get('posView', {}) };   // POS "Display" tick marks
+const VIEW = { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false, netpre: false, bar: false, total: true, profit: false, order: [], fixed: 0, ...LS.get('posView', {}) };   // POS "Display" tick marks
 const normPaper = f => ({ thermal: '80', '80': '80', '58': '58', a4: 'a4', a5: 'a5' }[String(f).toLowerCase()] || '80');
 const paperSize = () => normPaper(PS.paper || S.settings.invoiceFormat);
 const paperOpts = cur => [['58', '58mm Thermal'], ['80', '80mm Thermal'], ['a4', 'A4'], ['a5', 'A5']].map(([v, l]) => `<option value="${v}" ${normPaper(cur) === v ? 'selected' : ''}>${l}</option>`).join('');
@@ -129,7 +131,7 @@ const genBarcode = used => { for (let n = 0; n < 400; n++) { const c = String(10
 function checkBarcode(code, old, used, what = 'Barcode') {
   code = String(code || '').trim();
   if (!code) throw new Error(what + ' is required');
-  if (code !== old && (!/^\d{4}$/.test(code) || +code < 1001)) throw new Error(what + ' must be a 4-digit number between 1001 and 9999');
+  if (!/^[A-Za-z0-9._\-\/ ]{1,40}$/.test(code)) throw new Error(what + ' may contain only letters, numbers and - . _ / (max 40 characters)');
   if (used.has(code.toLowerCase())) throw new Error(what + ' ' + code + ' is already used by another product / variant');
   used.add(code.toLowerCase()); return code;
 }
@@ -195,6 +197,7 @@ const S = {
   store: null, isSuper: false, lock: null, stores: [], renewReqs: [], adm: { q: '' }, renewReqId: '', waPub: {}, waCfg: {}, plansFromDb: false, payF: 'All', payQ: '', exF: '7'
 };
 const A = window.A = {};
+window.val = id => { const e = document.getElementById(id); return e ? e.value : ''; };   // inline onclick handlers (invoice preview Print / Set as Default) call val()
 const params = new URLSearchParams(location.search);
 const storeParam = (params.get('store') || params.get('shop') || '').trim();      // ?store=STORE_ID  (or ?shop=slug)
 const view = params.get('view') || (storeParam ? 'shop' : 'admin');
@@ -377,8 +380,8 @@ const NAV = [
   { id: 'due', label: '📒 Customer Due (বাকি খাতা)', p: 'canViewDue' },
   { id: 'expenses', label: '💸 Expenses & Cashbook', p: 'canViewExpenses' },
   { id: 'reports', label: '📈 Reports', p: 'canViewReports', f: 'reports' },
-  { id: 'gst', label: '🧮 GST Reports', p: 'canViewReports', f: 'reports' },
-  { id: 'retreq', label: '↩ Online Returns', p: 'canViewOrders', badge: false, f: 'online' },
+  { id: 'gst', label: '🧮 GST Reports', p: 'canViewReports', f: 'gst' },
+  { id: 'retreq', label: '↩ Online Returns', p: 'canViewOrders', badge: false, f: 'returns' },
   { id: 'users', label: '👥 Staff Management', p: 'canViewUsers', f: 'staff' },
   { id: 'settings', label: '⚙️ Store Settings', owner: true },
   { id: 'admin', label: '🛡 Admin / Subscriptions', super: true, grp: 'main' },
@@ -394,16 +397,16 @@ function renderShell() {
   if (!nav.find(n => n.id === S.page)) S.page = nav[0]?.id || 'none';
   $('#app').innerHTML = `<div class="flex min-h-screen">
     <aside id="side" class="hidden md:flex md:flex-col w-64 bg-slate-800 text-white p-3 fixed md:sticky top-0 h-screen z-40 overflow-y-auto">
-      <div class="px-2 py-3"><div class="font-bold text-lg leading-tight">${esc(shellName())}</div><div class="text-xs text-slate-400">${esc(S.user.name)} • ${esc(S.user.role)}</div></div>
+      <div class="px-1 py-2 flex items-start gap-1"><div class="side-info min-w-0 flex-1"><div class="font-bold text-base leading-tight">${esc(shellName())}</div><div class="text-[11px] text-slate-400">${esc(S.user.name)} • ${esc(S.user.role)}</div></div><button class="text-slate-300 hover:text-white px-2 py-1 rounded bg-slate-700" title="Shrink / expand menu" onclick="A.navMini()">⇔</button></div>
       <nav class="space-y-1 flex-1">${navHTML(nav)}</nav>
-      <button class="nav-btn mt-2 border border-slate-600" onclick="A.logout()">🚪 Logout</button>
+      <button class="nav-btn mt-2 border border-slate-600" title="Logout" onclick="A.logout()"><span class="nav-ic">🚪</span><span class="nav-txt">Logout</span></button>
     </aside>
     <div class="flex-1 min-w-0">
       <header class="md:hidden sticky top-0 z-30 bg-slate-800 text-white flex items-center justify-between px-3 py-3">
         <button onclick="A.menu()" class="text-2xl">☰</button><div class="font-bold truncate px-2">${esc(shellName())}</div><span id="bdgM" class="hidden bg-red-500 text-xs rounded-full px-2 py-0.5"></span>
       </header>
       ${topBar()}<main id="content" class="p-3 md:p-6"></main>
-    </div></div>`;
+    </div></div>${botNavHTML()}`;
   renderPage(); updateBadges();
 }
 function applySide() {                         // the POS opens full-width without the sidebar; "☰ Menu" slides it in on demand
@@ -427,7 +430,7 @@ function renderPage0() {
   const fk = NAV.find(n => n.id === S.page)?.f;
   if (fk && !featOn(fk)) { $('#content').innerHTML = featLockHTML(fk); updateBadges(); return; }
   const r = (PAGES[S.page] || (() => ({ html: '<p class="p-6 text-slate-500">No access to any module. Ask the owner for permissions.</p>' })))();
-  $('#content').innerHTML = subBanner() + r.html;
+  $('#content').innerHTML = r.html; { const t = $('#topRow'); if (t) t.innerHTML = topRowInner(); }
   if (r.after) r.after();
   updateBadges();
 }
@@ -561,7 +564,7 @@ function variantRows(c) {
     <div>${cap('Selling Price ₹')}<input type="number" min="0" class="${inp}" value="${v.price === 0 || v.price === '0' ? '' : esc(v.price)}" id="vf_${c}_${i}_price" oninput="A.vfPx('${c}',${i},'price',this.value)"></div>
     ${cost ? `<div>${cap('Cost ₹')}<input type="number" min="0" class="${inp}" value="${v.cost === 0 || v.cost === '0' ? '' : esc(v.cost)}" oninput="A.vfSet('${c}',${i},'cost',this.value)"></div>` : ''}
     <div>${cap('Stock')}<input type="number" min="0" class="${inp}" value="${num(v.stock)}" oninput="A.vfSet('${c}',${i},'stock',this.value)"></div>
-    <div>${cap('Barcode (4-digit)')}<div class="flex gap-1"><input class="${inp}" maxlength="4" inputmode="numeric" value="${esc(v.barcode)}" oninput="A.vfSet('${c}',${i},'barcode',this.value)"><button type="button" class="${BG} !px-2" onclick="A.vfBc('${c}',${i})">Auto</button></div></div>
+    <div>${cap('Barcode (your own or Auto)')}<div class="flex gap-1"><input class="${inp}" maxlength="40" value="${esc(v.barcode)}" oninput="A.vfSet('${c}',${i},'barcode',this.value)"><button type="button" class="${BG} !px-2" onclick="A.vfBc('${c}',${i})">Auto</button></div></div>
     <div class="flex items-end"><button type="button" class="${BR}" onclick="A.vfRm('${c}',${i})">✕ Remove</button></div></div></div>`).join('');
 }
 function variantEditorHTML(c) {
@@ -602,7 +605,7 @@ function itemFieldsHTML(id, i0) {
     <div><label class="${LBL}">Category</label>${catField('f_cat', i.category || '')}</div>
     <div><label class="${LBL}">Brand</label><input id="f_brand" class="${IN}" value="${esc(i.brand)}"></div>
     <div><label class="${LBL}">Color</label><input id="f_color" class="${IN}" value="${esc(i.color)}"></div>
-    <div><label class="${LBL}">Barcode (4-digit, auto / manual) *</label><div class="flex gap-1"><input id="f_sku" class="${IN}" value="${esc(i.sku)}" inputmode="numeric"><button type="button" class="${BG}" onclick="A.autoBc('f_sku','f')">Auto</button></div></div>
+    <div><label class="${LBL}">Barcode * <span class="font-normal text-slate-400">(type / scan the product's own barcode, or press Auto)</span></label><div class="flex gap-1"><input id="f_sku" class="${IN}" value="${esc(i.sku)}"><button type="button" class="${BG}" title="Scan with camera" onclick="A.camFill('f_sku')">📷</button><button type="button" class="${BG}" onclick="A.autoBc('f_sku','f')">Auto</button></div></div>
     ${cost ? `<div><label class="${LBL}">Cost Price ₹</label><input id="f_cost" type="number" class="${IN}" value="${num(i.cost)}"></div><div><label class="${LBL}">Wholesale Price ₹</label><input id="f_ws" type="number" class="${IN}" value="${num(i.wholesale)}"></div>` : ''}
     <div><label class="${LBL}">MRP ₹</label><input id="f_mrp" type="number" min="0" class="${IN}" value="${num(i.mrp) || ''}" oninput="A.px('f','mrp')"></div>
     <div><label class="${LBL}">Discount %</label><input id="f_disc" type="number" min="0" max="100" step="any" class="${IN}" value="${discOf(i.mrp, i.price)}" oninput="A.px('f','disc')"></div>
@@ -657,7 +660,7 @@ A.quickAdd = ctx => {
     <div><label class="${LBL}">GST % (included)</label><select id="q_gst" class="${IN}">${GST_RATES.map(g => `<option ${bizOf().gst === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
     <div class="col-span-2"><label class="${LBL}">Description (optional)</label><textarea id="q_desc" rows="2" class="${IN}"></textarea></div>
     <div><label class="${LBL}">Category</label>${catField('q_cat', '')}</div>
-    <div><label class="${LBL}">Barcode (4-digit auto / manual) *</label><div class="flex gap-1"><input id="q_sku" class="${IN}" value="${sku}" maxlength="4" inputmode="numeric"><button type="button" class="${BG}" onclick="A.autoBc('q_sku','q')">Auto</button></div></div>
+    <div><label class="${LBL}">Barcode * <span class="font-normal text-slate-400">(own barcode or Auto)</span></label><div class="flex gap-1"><input id="q_sku" class="${IN}" value="${sku}"><button type="button" class="${BG}" title="Scan with camera" onclick="A.camFill('q_sku')">📷</button><button type="button" class="${BG}" onclick="A.autoBc('q_sku','q')">Auto</button></div></div>
     <div><label class="${LBL}">MRP ₹</label><input id="q_mrp" type="number" min="0" class="${IN}" oninput="A.px('q','mrp')"></div>
     <div><label class="${LBL}">Discount %</label><input id="q_disc" type="number" min="0" max="100" step="any" class="${IN}" oninput="A.px('q','disc')"></div>
     <div><label class="${LBL}">Selling Price ₹ *</label><input id="q_price" type="number" min="0" class="${IN}" oninput="A.px('q','price')"></div>
@@ -884,7 +887,7 @@ PAGES.pos = () => {
   const c = posCalc(), hb = 'rounded-lg bg-white/20 hover:bg-white/35 px-3 py-1';
   const html = `<div class="fs-page border-4 border-indigo-400 rounded-2xl bg-gradient-to-br from-indigo-50 via-sky-50 to-emerald-50 shadow-lg p-2">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white px-3 py-1.5"><div class="flex items-center gap-2"><button class="${hb} text-sm" onclick="A.menu()">☰ Menu</button><h2 class="text-lg font-bold">🧾 POS Billing</h2></div>
-      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.camScan('pos')">📷 Scan</button><button class="${hb} !bg-emerald-400/70" onclick="A.onlinePay()">📲 Online Pay (QR)</button><button class="${hb}" onclick="A.quickAdd('pos')">+ Quick Add <kbd>F8</kbd></button><button class="${hb}" onclick="A.recentBills()">🧾 Recent Bills</button><button class="${hb}" onclick="A.retForm()">↩ Return / Exchange</button><button class="${hb}" onclick="A.printSettings()">🖨 Print Settings</button><button class="${hb}" title="Keyboard shortcuts" onclick="A.posKeys()">⌨</button></div></div>
+      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.camScan('pos')">📷 Scan</button><button class="${hb} !bg-emerald-400/70" onclick="A.onlinePay()">📲 Online Pay (QR)</button><button class="${hb}" onclick="A.quickAdd('pos')">+ Quick Add <kbd>F8</kbd></button><button class="${hb}" onclick="A.recentBills()">🧾 Recent Bills</button><button class="${hb}" onclick="A.retForm()">↩ Return / Exchange</button><button class="${hb} desk-only" onclick="A.printSettings()">🖨 Print Settings</button><button class="${hb} desk-only" title="Keyboard shortcuts" onclick="A.posKeys()">⌨</button></div></div>
     <div id="posMeta" class="flex flex-wrap items-center gap-x-4 gap-y-1 bg-white border-2 border-indigo-200 rounded-xl px-3 py-1.5">${posMetaHTML()}</div>
     <div id="posCart" class="fs-body flex flex-col gap-2"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-2 lg:gap-0">
       <div class="flex flex-col min-h-0 bg-white rounded-xl border-2 border-sky-300 lg:rounded-r-none lg:border-r-[5px] lg:border-r-indigo-500 relative">
@@ -892,7 +895,7 @@ PAGES.pos = () => {
         <div class="p-2 flex flex-wrap gap-2 items-center">
           <div class="relative flex-1 min-w-[230px]"><input id="posQ" class="${IN} pr-16" placeholder="Scan barcode or search item name, then press Enter" value="${esc(S.pos.q)}" autocomplete="off" oninput="A.posQ(this.value)" onkeydown="if(event.key==='Enter')A.posScan(this.value)"><button class="absolute right-8 top-1/2 -translate-y-1/2 text-slate-400 px-1" title="Clear" onclick="A.posQClear()">✕</button><span class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
             <div id="posGrid" class="${S.pos.q.trim() ? '' : 'hidden'} absolute z-30 left-0 right-0 top-full mt-1 bg-white border rounded-xl shadow-xl p-2 space-y-2 max-h-[60vh] overflow-y-auto">${posResults()}</div></div>
-          <div class="flex flex-wrap gap-1 text-xs"><button class="${BP} !py-2 !px-3" onclick="A.camScan('pos')">📷 Scan</button><button class="${BGR} !py-2 !px-3" onclick="A.onlinePay()">📲 Online Pay</button><button class="${BG} !py-2 !px-3" onclick="A.posHold()">⏸ Hold / Draft</button><button id="heldBtn" class="${BG} !py-2 !px-3" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-2 !px-3" title="Customize Columns" onclick="A.posCols()">☰ Columns</button></div>
+          <div class="flex flex-wrap gap-1 text-xs"><button class="${BP} !py-2 !px-3" onclick="A.camScan('pos')">📷 Scan</button><button class="${BG} !py-2 !px-3 sp-btn" title="Where the last scanned item goes" onclick="A.scanPosToggle()">${scanPosLbl()}</button>${can('canViewCostPrice') ? `<button class="${BG} !py-2 !px-3 pp-btn desk-only" title="Show purchase price in search" onclick="A.togglePP()">${ppLbl()}</button>` : ''}<button class="${BGR} !py-2 !px-3" onclick="A.onlinePay()">📲 Online Pay</button><button class="${BG} !py-2 !px-3" onclick="A.posHold()">⏸ Hold / Draft</button><button id="heldBtn" class="${BG} !py-2 !px-3" onclick="A.heldList()">📋 Held Bills (${heldBills().length})</button><button class="${BG} !py-2 !px-3 desk-only" title="Customize Columns" onclick="A.posCols()">☰ Columns</button></div>
         </div>
         <div id="posTbl" class="px-2 pb-2 flex-1 min-h-0 flex flex-col">${posTblHTML(c)}</div>
       </div>
@@ -924,12 +927,8 @@ document.addEventListener('keydown', e => {
 /* ---- display options (tick marks, remembered in localStorage) ---- */
 function posGridRefresh() { const g = $('#posGrid'); if (!g) return; g.innerHTML = posResults(); g.classList.toggle('hidden', !S.pos.q.trim()); }
 A.posQClear = () => { S.pos.q = ''; const q = $('#posQ'); if (q) { q.value = ''; q.focus(); } posGridRefresh(); };
-function colPopHTML() {
-  const V = VIEW, cost = can('canViewCostPrice');
-  const L = [['sno', 'S.No.'], ['img', 'Image'], ['item', 'Item / Description'], ['qty', 'Qty'], ['free', 'Free Qty'], ['mrp', 'MRP'], ...(cost ? [['pur', 'Purchase Rate']] : []), ['sell', 'Rate'], ['disc', 'Discount'], ['net', 'Net Rate (per piece)']];
-  return `<div class="absolute right-3 top-14 z-30 w-64 bg-white border rounded-xl shadow-xl p-3 text-sm"><div class="flex justify-between items-center mb-2"><b>Customize Columns</b><button class="text-indigo-600 text-xs font-semibold" onclick="A.posViewReset()">Reset</button></div>${L.map(([k, l, f]) => `<label class="flex items-center gap-2 py-1 ${f ? 'opacity-60' : 'cursor-pointer'}"><input type="checkbox" ${f || V[k] ? 'checked' : ''} ${f ? 'disabled' : ''} onchange="A.posView('${k}',this.checked)"> ${l}</label>`).join('')}<button class="${BG} w-full mt-2 !py-1" onclick="A.posCols()">Close</button></div>`;
-}
-A.posViewReset = () => { Object.assign(VIEW, { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false }); LS.set('posView', VIEW); posGridRefresh(); posRender(); };
+function colPopHTML(kind) { return colPanel(kind || 'pos'); }
+A.posViewReset = () => A.colReset('pos');
 A.posKeys = () => modal('⌨ Keyboard shortcuts', `<div class="text-sm space-y-1"><div><kbd>/</kbd> search item</div><div><kbd>F1</kbd> Cash • <kbd>F2</kbd> Card • <kbd>F3</kbd> PhonePe/UPI (each fills the remaining amount) • <kbd>F4</kbd> clear payments (Due)</div><div><kbd>F6</kbd> Invoice discount • <kbd>F7</kbd> New customer</div><div><kbd>F8</kbd> Quick add product • <kbd>F9</kbd> Save &amp; Preview</div></div>`);
 A.posView = (k, v) => { VIEW[k] = !!v; LS.set('posView', VIEW); posGridRefresh(); posRender(); };
 
@@ -939,8 +938,8 @@ function posResults() {
   if (!q) return `<div class="text-center text-slate-400 py-10 text-sm"><div class="text-4xl mb-2">🔍</div>Search a product (name / barcode) or scan a barcode and press Enter.<br>Matching items will appear here — pick a size / variant to add it to the cart.</div>`;
   const l = S.items.filter(i => itemHay(i).includes(q)).slice(0, 20);
   return l.length ? l.map(i => { const ks = keysOf(i).filter(k => availStock(i.id, k) > 0);
-    return `<div class="border rounded-xl p-2 flex gap-2 bg-white">${VIEW.img ? thumbImg(i.photo, 'w-14 h-14') : ''}<div class="min-w-0 flex-1"><div class="font-semibold text-sm truncate">${esc(i.name)}</div><div class="text-xs text-slate-500">${esc(i.color)} ${esc(i.brand)} • Barcode ${esc(i.sku)}</div>
-    <div class="flex flex-wrap gap-1 mt-1">${ks.length ? ks.map(k => `<button class="sz" onclick="A.posAdd('${i.id}','${k}')">${esc(vLabel(i, k))} <b>${availStock(i.id, k)}</b>${VIEW.sell ? ' · ' + money(priceOf(i, k)) : ''}</button>`).join('') : '<span class="text-xs text-red-500">Out of stock</span>'}</div></div></div>`; }).join('') : '<div class="text-slate-400 p-6 text-center">No matching item</div>';
+    return `<div class="border rounded-xl p-2 flex gap-2 bg-white">${VIEW.img ? thumbImg(i.photo, 'w-14 h-14') : ''}<div class="min-w-0 flex-1"><div class="font-semibold text-sm truncate">${esc(i.name)}</div><div class="text-xs text-slate-500">${esc(i.color)} ${esc(i.brand)} • Barcode ${esc(i.sku)}${ppOn() ? ` • <span class="opacity-70">PP: ${money(costOf(i, ks[0] || ''))}</span>` : ''}</div>
+    <div class="flex flex-wrap gap-1 mt-1">${ks.length ? ks.map(k => `<button class="sz" onclick="A.posAdd('${i.id}','${k}')">${esc(vLabel(i, k))} <b>${availStock(i.id, k)}</b>${VIEW.sell ? ' · ' + money(priceOf(i, k)) : ''}${ppOn() ? ` <span class="text-[9px] text-amber-700 opacity-80">PP ${money(costOf(i, k))}</span>` : ''}</button>`).join('') : '<span class="text-xs text-red-500">Out of stock</span>'}</div></div></div>`; }).join('') : '<div class="text-slate-400 p-6 text-center">No matching item</div>';
 }
 A.posQ = v => { S.pos.q = v; posGridRefresh(); };
 A.posScan = code => {
@@ -949,7 +948,7 @@ A.posScan = code => {
   for (const x of S.items) { if ((x.sku || '').toLowerCase() === c) { it = x; break; } const v = variantsOf(x).find(v => (v.barcode || '').toLowerCase() === c); if (v) { it = x; key = v.id; break; } }
   if (!it) {                                      // not a barcode — maybe a unique text match
     const m = S.items.filter(i => itemHay(i).includes(c));
-    if (m.length === 1) it = m[0]; else return toast(m.length ? 'Select the item from the list below' : 'No item with that barcode', 'err');
+    if (m.length === 1) it = m[0]; else if (!m.length && looksBarcode(raw)) return A.bcAssign(raw); else return toast(m.length ? 'Select the item from the list below' : 'No item with that barcode', 'err');
   }
   const ks = key ? [key] : keysOf(it).filter(k => availStock(it.id, k) > 0);
   if (!ks.length) return toast('Out of stock', 'err');
@@ -1040,29 +1039,14 @@ function posCalc() {
 const savedTxt = l => { const s = num(l.mrp) * l.qty - l.net; return s > 0.5 ? 'saved ' + money(s) : ''; };
 function posLive() {
   const c = posCalc();
-  c.lines.forEach((l, i) => { const a = $('#la_' + i); if (a) a.textContent = money(l.net); const s = $('#ls_' + i); if (s) s.textContent = savedTxt(l); const pp = $('#lp_' + i); if (pp) pp.innerHTML = profitCell(l); const nr = $('#ln_' + i); if (nr) nr.textContent = money(l.qty ? l.net / l.qty : 0); });
+  c.lines.forEach((l, i) => { const a = $('#la_' + i); if (a) a.textContent = money(l.net); const s = $('#ls_' + i); if (s) s.textContent = savedTxt(l); const pp = $('#lp_' + i); if (pp) pp.innerHTML = profitCell(l); const nr = $('#ln_' + i); if (nr) nr.textContent = money(l.qty ? l.net / l.qty : 0); const np = $('#lnp_' + i); if (np) np.textContent = money(l.qty ? l.net / l.qty * 100 / (100 + num(l.it.gst)) : 0); });
   [['#posTot', posTotHTML(c)], ['#posSum', posSumHTML(c)], ['#posPaySum', posPaySumHTML(c)], ['#posChg', posChgHTML(c)], ['#posBarQty', c.qty + (c.free ? ' + ' + c.free + ' free' : '')], ['#posBarMrp', money(c.mrpTotal)], ['#posBarDisc', money(c.saved)], ['#posBarTot', money(c.total)], ['#posBarSave', money(c.saved)], ['#posBarProf', profBarHTML(c)], ['#posExchRes', posExchRes(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
 }
 const profitCell = l => l.lcost > 0 && l.eff > 0 ? `<span class="${l.profit < 0 ? 'text-red-600' : 'text-emerald-700'} font-semibold">${money(l.profit)}</span><div class="text-[10px] opacity-70">${(l.profit / l.eff * 100).toFixed(1)}%</div>` : '<span class="text-slate-400">—</span>';
 const profitOn = () => S.pos.showProfit && can('canViewProfit');
 function posTblHTML(c) {
-  const V = VIEW, pr = profitOn(), pur = can('canViewCostPrice') && V.pur;
-  const head = `<tr>${V.sno ? '<th>S.No.</th>' : ''}${V.img ? '<th>Image</th>' : ''}${V.item ? '<th>Item / Description</th>' : ''}${V.qty ? '<th>Qty</th>' : ''}${V.free ? '<th>Free Qty</th>' : ''}${V.mrp ? '<th>MRP</th>' : ''}${pur ? '<th>Purchase Rate</th>' : ''}${V.sell ? '<th>Rate</th>' : ''}${V.disc ? '<th>Discount</th>' : ''}${V.net ? '<th>Net Rate</th>' : ''}${pr ? '<th class="text-right">✂️ Profit</th>' : ''}<th class="text-right">Total (₹)</th><th></th></tr>`;
-  const rows = c.lines.length ? c.lines.map((l, i) => { const dt = String(l.dtxt ?? ''), isP = dt.includes('%'), dv = dt ? pf(dt) : '', gst = num(l.it.gst), stk = num(l.it.sizeStock?.[l.size]);
-    return `<tr>${V.sno ? `<td class="text-slate-500">${i + 1}</td>` : ''}${V.img ? `<td>${thumbImg(l.it.photo, 'w-9 h-9')}</td>` : ''}
-    ${V.item ? `<td class="min-w-[150px]"><div class="font-semibold">${esc(l.name || l.it.name)}</div><div class="flex flex-wrap gap-1 mt-0.5 text-[10px]"><span class="chip bg-slate-100">${esc(lineLbl(l, l.it.id ? l.it : null))}</span><span class="chip bg-sky-50 text-sky-700">Stock: ${stk}</span>${gst ? `<span class="chip bg-amber-50 text-amber-700">GST ${gst}%</span>` : ''}</div></td>` : ''}
-    ${V.qty ? `<td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-12 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},1)">+</button><div class="text-[10px] text-slate-400 text-center">PCS</div></td>` : ''}
-    ${V.free ? `<td><input type="number" min="0" value="${num(l.free)}" onchange="A.posFree(${i},this.value)" class="border rounded w-12 text-center py-0.5"></td>` : ''}
-    ${V.mrp ? `<td class="text-slate-500 whitespace-nowrap">${money(l.mrp)}</td>` : ''}
-    ${pur ? `<td class="text-slate-500 whitespace-nowrap">${money(costOf(l.it, l.size))}</td>` : ''}
-    ${V.sell ? `<td><input type="number" min="0" value="${num(l.price)}" oninput="A.posLine(${i},'price',this.value)" class="border rounded w-20 px-1 py-0.5"></td>` : ''}
-    ${V.disc ? `<td class="whitespace-nowrap"><input id="dv_${i}" type="number" min="0" step="any" value="${dv}" oninput="A.posDisc(${i})" class="border rounded w-14 px-1 py-0.5"> <select id="du_${i}" onchange="A.posDisc(${i})" class="border rounded px-1 py-0.5"><option value="₹" ${isP ? '' : 'selected'}>₹</option><option value="%" ${isP ? 'selected' : ''}>%</option></select></td>` : ''}
-    ${V.net ? `<td class="whitespace-nowrap" id="ln_${i}">${money(l.qty ? l.net / l.qty : 0)}</td>` : ''}
-    ${pr ? `<td class="text-right whitespace-nowrap" id="lp_${i}">${profitCell(l)}</td>` : ''}
-    <td class="text-right whitespace-nowrap"><b id="la_${i}">${money(l.net)}</b><div id="ls_${i}" class="text-[10px] text-emerald-600">${savedTxt(l)}</div></td>
-    <td class="whitespace-nowrap"><button title="Edit item" onclick="A.posEdit(${i})">✏️</button> <button class="text-red-500" title="Remove" onclick="A.posRm(${i})">🗑</button></td></tr>`; }).join('')
-    : `<tr><td colspan="12" class="text-center text-slate-400 py-12"><div class="text-4xl mb-1">🔍</div>Scan a barcode or search an item above to add a new row</td></tr>`;
-  return `${S.pos.colOpen ? colPopHTML() : ''}<div class="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200"><table class="tbl text-xs"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
+  const body = isMob() ? posCardsHTML(c) : posDeskHTML(c);
+  return `${S.pos.colOpen ? colPopHTML('pos') : ''}${body}`;
 }
 /* summary line under the table: Total Qty / Total MRP / Total Discount (vs MRP) / Final Price */
 const posSumHTML = c => `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs bg-slate-50 border rounded-lg p-2"><div><div class="text-slate-500">Total Quantity</div><b class="text-base">${c.qty} pcs${c.free ? ' + ' + c.free + ' free' : ''}</b></div><div><div class="text-slate-500">Total MRP</div><b class="text-base">${money(c.mrpTotal)}</b></div><div><div class="text-slate-500">Total Discount</div><b class="text-base text-emerald-700">${money(c.saved)}</b></div><div><div class="text-slate-500">Final Price</div><b class="text-base text-indigo-700">${money(c.total)}</b></div></div>`;
@@ -1561,16 +1545,10 @@ function peResHTML() {
 }
 function peGridRefresh() { const g = $('#peGrid'); if (!g) return; g.innerHTML = peResHTML(); g.classList.toggle('hidden', !PE.q.trim()); }
 function peTblHTML() {
-  const inp = (i, k, v, w) => `<input id="peL_${k}_${i}" type="number" min="0" step="any" value="${v || ''}" oninput="A.peSet(${i},'${k}',this.value)" class="border rounded ${w} px-1 py-0.5">`;
-  const rows = PE.lines.map((l, i) => { const it = S.items.find(x => x.id === l.itemId); if (!it) return '';
-    return `<tr><td class="text-slate-500">${i + 1}</td><td>${thumbImg(it.photo, 'w-9 h-9')}</td>
-    <td class="min-w-[140px]"><div class="font-semibold">${esc(it.name)}</div><div class="text-[10px] text-slate-500">Current stock: ${num(it.sizeStock?.[l.size])}${it.color ? ' • ' + esc(it.color) : ''}</div></td>
-    <td class="whitespace-nowrap"><select id="peCat_${i}" class="border rounded px-1 py-0.5 text-xs max-w-[90px]" onchange="A.peCat(${i},this.value)" ${can('canCreateEditStock') ? '' : 'disabled'}>${catOptions(l.category ?? it.category ?? '')}</select>${can('canCreateEditStock') ? ` <button class="${BG} !px-1.5 !py-0" title="New category" onclick="A.catNew('peCat_${i}')">+</button>` : ''}</td>
-    <td><select class="border rounded px-1 py-0.5 text-xs" onchange="A.peSet(${i},'size',this.value)">${peKeys(it).map(k => `<option value="${k}" ${l.size === k ? 'selected' : ''}>${esc(vLabel(it, k))}</option>`).join('')}</select></td>
-    <td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.peQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" oninput="A.peSet(${i},'qty',this.value)" class="border rounded w-14 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.peQty(${i},1)">+</button></td>
-    <td>${inp(i, 'mrp', l.mrp, 'w-16')}</td><td>${inp(i, 'disc', l.disc ?? discOf(l.mrp, l.price), 'w-12')}</td><td>${inp(i, 'price', l.price, 'w-16')}</td><td>${inp(i, 'cost', l.cost, 'w-16')}</td>
-    <td class="text-right font-bold whitespace-nowrap" id="pt_${i}">${money(l.qty * l.cost)}</td><td><button class="text-red-500" title="Remove" onclick="A.peRm(${i})">🗑</button></td></tr>`; }).join('');
-  return `<div class="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200"><table class="tbl text-xs"><thead><tr><th>S.No.</th><th>Image</th><th>Item / Description</th><th>Category</th><th>Variant</th><th>Qty</th><th>MRP</th><th>Disc %</th><th>Sale Price (Rate)</th><th>Purchase Price</th><th class="text-right">Total (₹)</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="12" class="text-center text-slate-400 py-12"><div class="text-4xl mb-1">📥</div>Scan a barcode or search a product above, then press Enter or “Add”</td></tr>'}</tbody></table></div>`;
+  const cols = colsVisible(PVIEW, peDefs());
+  const head = `<tr>${cols.map(d => `<th data-c="${d.k}" class="${d.thc || ''}">${d.k === 'act' ? '' : d.label}</th>`).join('')}</tr>`;
+  const rows = PE.lines.map((l, i) => { const it = S.items.find(x => x.id === l.itemId); if (!it) return ''; return `<tr class="${HL.pur === l.itemId + '|' + l.size ? 'row-hl' : ''}">${cols.map(d => d.td(l, i, it).replace('<td', '<td data-c="' + d.k + '"')).join('')}</tr>`; }).join('');
+  return `${PE.colOpen ? colPanel('pur') : ''}<div class="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200"><table class="tbl text-xs"><thead>${head}</thead><tbody>${rows || `<tr><td colspan="${cols.length}" class="text-center text-slate-400 py-12"><div class="text-4xl mb-1">📥</div>Scan a barcode or search a product above, then press Enter or “Add”</td></tr>`}</tbody></table></div>`;
 }
 function peSideHTML(c) {
   const pay = (k, ic, l) => `<div class="flex items-center gap-1.5"><label class="w-[100px] text-xs font-bold text-slate-700 whitespace-nowrap">${ic} ${l}</label><input id="pep_${k}" type="number" min="0" class="${IN} !py-1.5" placeholder="0" value="${PE.pay[k] || ''}" oninput="A.pePay('${k}',this.value)"><button class="sz !px-2" title="Put the remaining amount here" onclick="A.peFill('${k}')">Rest</button></div>`;
@@ -1583,7 +1561,7 @@ PAGES.purchase = () => {
   if (!PE.date) PE.date = today(); const c = peCalc(), hb = 'rounded-lg bg-white/20 hover:bg-white/35 px-3 py-1';
   const html = `<div class="fs-page border-4 border-emerald-400 rounded-2xl bg-gradient-to-br from-emerald-50 via-teal-50 to-sky-50 shadow-lg p-2">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white px-3 py-1.5"><div class="flex items-center gap-2"><button class="${hb} text-sm" onclick="A.menu()">☰ Menu</button><h2 class="text-lg font-bold">📥 Purchase Entry (পারচেজ)</h2>${PE.editId ? '<span class="chip bg-red-600 text-white">✏️ Editing saved purchase</span>' : ''}</div>
-      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.supForm()">+ New Supplier</button>${can('canCreateEditStock') ? `<button class="${hb}" onclick="A.quickAdd('pur')">+ New Product</button>` : ''}<button class="${hb}" onclick="A.peRecent()">📜 Recent Purchases</button></div></div>
+      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.supForm()">+ New Supplier</button>${can('canCreateEditStock') ? `<button class="${hb}" onclick="A.quickAdd('pur')">+ New Product</button>` : ''}<button class="${hb}" onclick="A.peRecent()">📜 Recent Purchases</button><button class="${hb} sp-btn" onclick="A.scanPosToggle()">${scanPosLbl()}</button><button class="${hb} desk-only" onclick="A.peCols()">☰ Columns</button></div></div>
     <div class="fs-body flex flex-col gap-2"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-2 lg:gap-0">
       <div class="flex flex-col min-h-0 bg-white rounded-xl border-2 border-emerald-300 lg:rounded-r-none lg:border-r-[5px] lg:border-r-emerald-500 relative">
         <div class="bg-gradient-to-r from-emerald-100 to-teal-100 text-emerald-800 text-center text-[11px] font-bold tracking-widest py-1 rounded-t-lg">PRODUCTS PURCHASED</div>
@@ -1617,7 +1595,7 @@ A.peAddKey = (id, key) => { const it = S.items.find(x => x.id === id); if (it) p
 A.peScan = () => {                                      // barcode scan or name + Enter / Add
   const t = PE.q.trim(); if (!t) return; const code = t.toLowerCase(); let hit = null;
   for (const x of S.items) { if ((x.sku || '').toLowerCase() === code) { hit = { it: x, key: '' }; break; } const v = variantsOf(x).find(v => (v.barcode || '').toLowerCase() === code); if (v) { hit = { it: x, key: v.id }; break; } }
-  if (!hit) { const m = S.items.filter(x => itemHay(x).includes(code)); if (m.length === 1) hit = { it: m[0], key: '' }; else return toast(m.length ? 'Several products match — pick one from the list' : 'Product not found — use “+ New Product”', m.length ? 'info' : 'err'); }
+  if (!hit) { const m = S.items.filter(x => itemHay(x).includes(code)); if (m.length === 1) hit = { it: m[0], key: '' }; else if (!m.length && looksBarcode(t)) return A.bcAssign(t, 'pur'); else return toast(m.length ? 'Several products match — pick one from the list' : 'Product not found — use “+ New Product”', m.length ? 'info' : 'err'); }
   peAddLine(hit.it, hit.key);
 };
 A.peSet = (i, k, v) => {
@@ -1826,7 +1804,7 @@ PAGES.settings = () => {
     html: title('Store Settings & Client Handover') + linksCard() + licenseCard() + card(`<div class="grid md:grid-cols-2 gap-3">
     ${f('s_name', 'Store Name', s.storeName)}${f('s_tag', 'Tagline', s.tagline)}${f('s_addr', 'Address', s.address)}${f('s_ph', 'Phone', s.phone)}${f('s_em', 'Email', s.email)}${f('s_gst', 'GSTIN / License No.', s.gstin)}
     ${f('s_dc', 'Online Delivery Charge ₹', s.deliveryCharge, 'number')}${f('s_fd', 'Free Delivery above ₹ (0 = never)', s.freeDelivery, 'number')}${f('s_wa', 'WhatsApp number for orders (with country code)', s.whatsapp)}${f('s_ls', 'Low-stock alert threshold', s.lowStock, 'number')}${f('s_upi', 'UPI ID for the invoice QR (e.g. shop@upi) — leave empty for a plain amount QR', s.upiId)}
-    <div class="md:col-span-2 rounded-xl border-2 border-indigo-200 bg-indigo-50 p-3"><label class="${LBL}">🏪 Business type (labels, units, GST defaults &amp; categories change to match)</label><select id="s_biz" class="${IN}">${Object.entries(BIZ).map(([k, b]) => `<option value="${k}" ${bizKey() === k ? 'selected' : ''}>${b.icon} ${b.name}</option>`).join('')}</select><label class="flex items-center gap-2 text-xs mt-2"><input id="s_bizcats" type="checkbox"> Also add this business's starter categories</label></div>
+    <div class="md:col-span-2 rounded-xl border-2 border-indigo-200 bg-indigo-50 p-3"><label class="${LBL}">🏪 Business type</label><div class="font-semibold">${bizOf().icon} ${bizOf().name}</div><div class="text-xs text-slate-500">Set by your software provider — contact support to change it.</div><label class="flex items-center gap-2 text-xs mt-2"><input id="s_bizcats" type="checkbox"> Also add this business's starter categories</label></div>
     <div class="md:col-span-2 rounded-xl border-2 border-sky-200 bg-sky-50 p-3"><div class="font-semibold text-sm mb-2">🏦 Bank details (printed on invoices &amp; sent with payment requests)</div><div class="grid md:grid-cols-2 gap-3">${f('s_bk_hold', 'Account holder name', s.bankHolder)}${f('s_bk_name', 'Bank &amp; branch', s.bankName)}${f('s_bk_acc', 'Account number', s.bankAcc)}${f('s_bk_ifsc', 'IFSC code', s.bankIfsc)}</div><label class="flex items-center gap-2 text-sm font-semibold mt-2"><input id="s_bk_show" type="checkbox" ${s.showBank ? 'checked' : ''}> Print bank details on invoices</label></div>
     <div class="md:col-span-2 rounded-xl border-2 border-amber-200 bg-amber-50 p-3"><div class="font-semibold text-sm mb-2">↩ Online-store returns</div><div class="flex flex-wrap items-center gap-4"><label class="flex items-center gap-2 text-sm font-semibold"><input id="s_ret" type="checkbox" ${s.returnsOn ? 'checked' : ''}> Allow customers to request returns (ON / OFF)</label><label class="text-sm">Return window (days after delivery) <input id="s_retd" type="number" min="1" class="border rounded w-20 px-2 py-1" value="${num(s.returnDays) || 7}"></label></div><div class="mt-2"><label class="${LBL}">Return policy shown to customers</label><textarea id="s_retp" rows="2" class="${IN}">${esc(s.returnPolicy)}</textarea></div></div>
     <div><label class="${LBL}">Default invoice format</label><select id="s_fmt" class="${IN}">${paperOpts(s.invoiceFormat)}</select></div>
@@ -1837,7 +1815,7 @@ PAGES.settings = () => {
   };
 };
 A.setSave = () => run(async () => {
-  const d = { storeName: val('s_name').trim() || 'My Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), pickup: chk('s_pk'), footer: val('s_ft'), bizType: val('s_biz') || 'garment', bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim() };
+  const d = { storeName: val('s_name').trim() || 'My Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), pickup: chk('s_pk'), footer: val('s_ft'), bizType: bizKey(), bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim() };
   if (chk('s_bizcats')) d.categories = [...new Set([...(S.settings.categories || []), ...BIZ[d.bizType].cats])];
   await setDoc(sdoc('meta', 'settings'), d, { merge: true });
   await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp, returnsOn: d.returnsOn, returnDays: d.returnDays, returnPolicy: d.returnPolicy, bizType: d.bizType });
@@ -1894,7 +1872,7 @@ function startShop() {
   onSnapshot(doc(db, 'store_directory', SID), d => {
     if (!d.exists()) return shopOff('Store not found', 'This store link is not valid.');
     const x = d.data(); SH.st.storeName = x.storeName || SH.st.storeName; document.title = SH.st.storeName;
-    SH.wa = x.whatsapp !== false;
+    SH.wa = x.whatsapp !== false; SH.retPlan = x.returns !== false;
     if (x.online === false) return shopOff('Online store not available', 'This shop has not enabled its online store.');
     if (x.status !== 'active' || num(x.expiryMs) < Date.now()) return shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.');
     if (SH.blocked || !SH.subs.length) { SH.blocked = null; startShopData(); renderShop(); }
@@ -1902,7 +1880,7 @@ function startShop() {
 }
 function startShopData() {
   SH.subs.forEach(f => f()); SH.subs = [];
-  SH.subs.push(onSnapshot(scol('store_items'), s => { SH.items = s.docs.map(d => ({ id: d.id, ...d.data() })); shopRefresh(); }, e => e.code === 'permission-denied' ? shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.') : toast('Could not load catalog: ' + e.message, 'err')));
+  SH.subs.push(onSnapshot(scol('store_items'), s => { SH.items = s.docs.map(d => ({ id: d.id, ...d.data() })); shopRefresh(); if (params.get('p') && !SH.pOpen && SH.items.length) { SH.pOpen = 1; A.shZoom(params.get('p')); } }, e => e.code === 'permission-denied' ? shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.') : toast('Could not load catalog: ' + e.message, 'err')));
   SH.subs.push(onSnapshot(sdoc('store_public', 'settings'), d => { if (d.exists()) { SH.st = { ...SH.st, ...d.data() }; document.title = SH.st.storeName; } renderShop(); }, () => { }));
 }
 const shStock = (it, s) => num(it?.sizeStock?.[s]);
@@ -1917,7 +1895,7 @@ function shopGrid() {
     const keys = shKeys(i), sel = SH.sel[i.id], ph = shPhotos(i), gi = SH.img[i.id] !== undefined ? SH.img[i.id] : Math.max(0, ph.indexOf(i.photo)), main = ph[gi] || '';
     const price = sel ? priceOf(i, sel) : (keys.length ? Math.min(...keys.map(k => priceOf(i, k))) : num(i.price)), mrp = sel ? mrpOf(i, sel) : mrpOf(i, keys[0] || 'M'), off = mrp > price ? Math.round((1 - price / mrp) * 100) : 0;
     const from = !sel && keys.length > 1 && new Set(keys.map(k => priceOf(i, k))).size > 1;
-    return `<div class="bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col"><div class="relative aspect-square bg-slate-100">${main ? `<img loading="lazy" src="${esc(main)}" class="w-full h-full object-cover" onerror="this.style.display='none'">` : '<div class="w-full h-full flex items-center justify-center text-5xl">👗</div>'}${off ? `<span class="absolute top-2 left-2 bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-full">${off}% OFF</span>` : ''}${!keys.length ? '<div class="absolute inset-0 bg-white/70 flex items-center justify-center font-bold text-slate-600">Out of stock</div>' : ''}</div>
+    return `<div class="bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col"><div class="relative aspect-square bg-slate-100">${main ? `<img loading="lazy" src="${esc(main)}" class="w-full h-full object-cover cursor-zoom-in" onclick="A.shZoom('${i.id}',${gi})" onerror="this.style.display='none'">` : '<div class="w-full h-full flex items-center justify-center text-5xl">👗</div>'}${off ? `<span class="absolute top-2 left-2 bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-full">${off}% OFF</span>` : ''}${!keys.length ? '<div class="absolute inset-0 bg-white/70 flex items-center justify-center font-bold text-slate-600">Out of stock</div>' : ''}</div>
     ${ph.length > 1 ? `<div class="flex gap-1 px-2 pt-2 overflow-x-auto">${ph.slice(0, 6).map((p, n) => `<img src="${esc(p)}" class="w-9 h-9 rounded object-cover border-2 ${n === gi ? 'border-indigo-600' : 'border-transparent'} cursor-pointer" onclick="A.shImg('${i.id}',${n})">`).join('')}</div>` : ''}
     <div class="p-3 flex-1 flex flex-col"><div class="font-semibold text-sm leading-tight">${esc(i.name)}</div><div class="text-xs text-slate-500">${esc(i.brand)} ${i.color ? '• ' + esc(i.color) : ''}${i.unit && i.unit !== 'pcs' ? ' • per ' + esc(i.unit) : ''}</div>${i.desc ? `<div class="text-xs text-slate-600 mt-1 line-clamp-2" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(i.desc)}</div><button class="text-xs text-indigo-600 text-left font-semibold" onclick="A.shInfo('${i.id}')">More details</button>` : ''}
     <div class="mt-1">${from ? '<span class="text-xs text-slate-500">from </span>' : ''}<span class="font-bold text-indigo-700">${money(price)}</span> ${mrp > price ? `<s class="text-xs text-slate-400">${money(mrp)}</s>` : ''}</div>
@@ -1929,7 +1907,7 @@ function renderShop() {
   const st = SH.st;
   if (SH.blocked) { $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="bg-white rounded-2xl shadow p-8 max-w-md text-center"><div class="text-5xl">🏬</div><h1 class="text-xl font-bold mt-3">${esc(SH.blocked.t)}</h1><p class="text-sm text-slate-500 mt-2">${esc(SH.blocked.m)}</p></div></div>`; return; }
   $('#app').innerHTML = `<div class="min-h-screen pb-16"><header class="bg-white shadow-sm sticky top-0 z-30"><div class="max-w-6xl mx-auto px-3 py-3 flex items-center gap-3"><div class="min-w-0"><div class="font-bold text-lg truncate">${esc(st.storeName)}</div><div class="text-xs text-slate-500 truncate">${esc(st.tagline || '')}</div></div>
-  <input class="${IN} flex-1 max-w-md ml-auto" placeholder="🔍 Search products" value="${esc(SH.q)}" oninput="A.shQ(this.value)">${waOn('otp') ? `<button class="${BG}" onclick="A.shTrack()">📦 Track</button>` : ''}${st.returnsOn ? `<button class="${BG}" onclick="A.shRetForm()">↩ Return</button>` : ''}<button class="${BP} relative" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div>
+  <input class="${IN} flex-1 max-w-md ml-auto" placeholder="🔍 Search products" value="${esc(SH.q)}" oninput="A.shQ(this.value)"><button class="${BG}" onclick="A.shMy()">📦 My Orders</button>${waOn('otp') ? `<button class="${BG}" onclick="A.shTrack()">🔎 Find</button>` : ''}${st.returnsOn && SH.retPlan !== false ? `<button class="${BG}" onclick="A.shRetForm()">↩ Return</button>` : ''}<button class="${BP} relative" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div>
   <div id="shCats" class="max-w-6xl mx-auto px-3 pb-2 flex gap-2 overflow-x-auto">${shopCats()}</div></header>
   <main class="max-w-6xl mx-auto p-3"><div id="shGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">${shopGrid()}</div></main>
   <footer class="text-center text-xs text-slate-500 py-6">${esc(st.address || '')}<br>${st.phone ? 'Call: ' + esc(st.phone) : ''}</footer></div>`;
@@ -1980,12 +1958,12 @@ A.shPlace = () => run(async () => {
   lines.forEach(l => { if (shStock(l.it, l.size) < l.qty) throw new Error(`${l.it.name} (${vLabel(l.it, l.size)}) is no longer available in that quantity`); });
   const t = shTotals(type), no = 'ON' + dkey().replace(/-/g, '').slice(2) + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
   const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', date: today(), ts: Date.now(), storeId: SID, buyerPhone: phone.replace(/\D/g, '').slice(-10) };
-  await addDoc(scol('online_orders'), order); notifyOrder(order);
+  const oref = await addDoc(scol('online_orders'), order); notifyOrder(order); try { const l = MYO(); l.unshift({ id: oref.id, no, ts: order.ts }); localStorage.setItem('myOrders_' + SID, JSON.stringify(l.slice(0, 30))); } catch (e) { }
   try { localStorage.setItem('shopCust', JSON.stringify({ n: name, p: phone, a: addr, pin })); } catch (e) { }
   SH.cart = []; saveCart(); shopRefresh();
   const msg = `New order ${no}\n${order.lines.map(l => `${l.name} (${l.vlabel}) x${l.qty}`).join('\n')}\nTotal: ${money(t.total)}\n${type === 'pickup' ? 'Store pickup' : 'Deliver to: ' + addr + ' - PIN ' + pin}\nName: ${name}, Ph: ${phone}`;
   modal('🎉 Order Placed!', `<div class="text-center space-y-3"><div class="text-lg">Your order number</div><div class="text-2xl font-bold text-indigo-700">${esc(no)}</div><div>Total ${money(t.total)} • ${type === 'pickup' ? 'Pickup from store' : 'Home delivery • PIN ' + esc(pin)}</div><div class="text-sm text-slate-500">We will confirm your order shortly.</div>
-  ${SH.st.whatsapp ? `<a class="${BGR} inline-block" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}?text=${encodeURIComponent(msg)}">Send order on WhatsApp</a>` : ''}<div><button class="${BG}" onclick="A.closeModal()">Continue shopping</button></div></div>`);
+  ${SH.st.whatsapp ? `<a class="${BGR} inline-block" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}?text=${encodeURIComponent(msg)}">Send order on WhatsApp</a>` : ''}<div class="flex gap-2 justify-center"><button class="${BP}" onclick="A.shMy()">📦 Track this order</button><button class="${BG}" onclick="A.closeModal()">Continue shopping</button></div></div>`);
 });
 
 /* =====================================================================
@@ -2186,6 +2164,7 @@ A.admForm = () => {
     <div><label class="${LBL}">Expiry Date (calculated)</label><div id="ad_ex" class="${IN} bg-slate-50 font-semibold">${addDays(today(), p0.days)}</div></div>
     <div><label class="${LBL}">Amount (₹)</label><input id="ad_am" type="number" min="0" class="${IN}" value="${p0.price}"></div>
     <div><label class="${LBL}">Payment Status</label><select id="ad_ps" class="${IN}">${payOpts(p0.price > 0 ? 'Paid' : 'Free / Trial')}</select></div>
+    <div class="col-span-2"><label class="${LBL}">🏪 Business type (only you can set this)</label><select id="ad_bz" class="${IN}">${Object.entries(BIZ).map(([k, b]) => `<option value="${k}">${b.icon} ${b.name}</option>`).join('')}</select></div>
     <div class="col-span-2"><label class="${LBL}">Login Password (auto-generated, editable)</label><input id="ad_pw" class="${IN}" value="${genPw()}"></div>
     <div class="col-span-2"><label class="${LBL}">Payment Note (optional)</label><input id="ad_pn" class="${IN}" placeholder="Paid via UPI / Cash, Transaction ID..."></div><div id="ad_feat" class="col-span-2">${featPreview(p0)}</div></div>
     <p class="text-xs text-slate-500 mt-2">On submit: a unique License ID + Store ID + Online Store Link are created and the subscription is set Active. A login account is created for the email (if it does not already exist). Credentials and a payment receipt can then be shared on WhatsApp.</p>
@@ -2210,7 +2189,7 @@ A.admSave = () => run(async () => {
   else { try { ownerUid = await createOwnerAccount(email, pw); note = 'created'; } catch (e) { if (String(e.code || '').includes('email-already-in-use')) note = 'existing'; else throw e; } }
   const pl = PLANS.find(x => x.name === planName) || {}, expiry = addDays(start, days), wph = phone.replace(/\D/g, '').replace(/^(\d{10})$/, '91$1');
   const pay = { ts: Date.now(), date: today(), type: 'new', plan: planName, days, amount, status: ps, note: val('ad_pn').trim() };
-  const store = { licenseId, storeId, storeSlug: storeId, storeName, ownerName, ownerEmail: email, phoneNumber: phone, planName, validityDays: days, features: pl.features || allFeat(true), maxProducts: num(pl.maxProducts), maxStaff: num(pl.maxStaff), startDate: start, expiryDate: expiry, expiryMs: expMs(expiry), status: 'active', paymentStatus: ps, paymentNote: pay.note, amount, payments: [pay], activated: isMe, ownerUid, createdAt: Date.now() };
+  const store = { licenseId, storeId, storeSlug: storeId, bizType: val('ad_bz') || 'garment', storeName, ownerName, ownerEmail: email, phoneNumber: phone, planName, validityDays: days, features: pl.features || allFeat(true), maxProducts: num(pl.maxProducts), maxStaff: num(pl.maxStaff), startDate: start, expiryDate: expiry, expiryMs: expMs(expiry), status: 'active', paymentStatus: ps, paymentNote: pay.note, amount, payments: [pay], activated: isMe, ownerUid, createdAt: Date.now() };
   const b = writeBatch(db);
   b.set(doc(db, 'stores', storeId), store);
   b.set(doc(db, 'store_directory', storeId), { storeId, storeName, status: 'active', expiryMs: store.expiryMs, ...dirFlags(store.features) });
@@ -2270,6 +2249,7 @@ A.admEdit = id => {
     <div><label class="${LBL}">Phone / WhatsApp *</label><input id="ed_ph" class="${IN}" value="${esc(s.phoneNumber)}"></div>
     <div><label class="${LBL}">Plan</label><select id="ed_pl" class="${IN}">${[...new Set([...PLANS.map(p => p.name), s.planName])].map(n => `<option ${n === s.planName ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
     <div><label class="${LBL}">Expiry Date</label><input id="ed_ex" type="date" class="${IN}" value="${esc(s.expiryDate)}"></div>
+    <div class="col-span-2"><label class="${LBL}">🏪 Business type (only you can set this)</label><select id="ed_bz" class="${IN}">${Object.entries(BIZ).map(([k, b]) => `<option value="${k}" ${(s.bizType || 'garment') === k ? 'selected' : ''}>${b.icon} ${b.name}</option>`).join('')}</select></div>
     <div><label class="${LBL}">Status</label><select id="ed_st" class="${IN}">${['active', 'expired', 'blocked'].map(o => `<option ${o === s.status ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
     <div><label class="${LBL}">Payment Status</label><select id="ed_ps" class="${IN}">${payOpts(s.paymentStatus)}</select></div>
     <div class="col-span-2"><label class="${LBL}">Payment Note</label><input id="ed_pn" class="${IN}" value="${esc(s.paymentNote)}"></div>
@@ -2280,12 +2260,13 @@ A.admEditSave = id => run(async () => {
   if (!S.isSuper) throw new Error('Super Admin only');
   const ownerName = val('ed_on').trim(), storeName = val('ed_sn').trim(), phone = val('ed_ph').trim(), ex = val('ed_ex'), status = val('ed_st');
   if (!ownerName || !storeName || !phone || !ex) throw new Error('Name, store name, phone and expiry date are required');
-  const upd = { ownerName, storeName, phoneNumber: phone, planName: val('ed_pl'), expiryDate: ex, expiryMs: expMs(ex), status, paymentStatus: val('ed_ps'), paymentNote: val('ed_pn').trim() };
+  const upd = { ownerName, storeName, phoneNumber: phone, planName: val('ed_pl'), expiryDate: ex, expiryMs: expMs(ex), status, paymentStatus: val('ed_ps'), paymentNote: val('ed_pn').trim(), bizType: val('ed_bz') || 'garment' };
   if (chk('ed_rs')) { upd.activated = false; upd.ownerUid = ''; }
   const s0 = S.stores.find(x => x.id === id), pl0 = PLANS.find(x => x.name === upd.planName);
   if (pl0 && s0 && s0.planName !== upd.planName) Object.assign(upd, { features: pl0.features || allFeat(true), maxProducts: num(pl0.maxProducts), maxStaff: num(pl0.maxStaff) });
   const b = writeBatch(db);
   b.update(doc(db, 'stores', id), upd); b.set(doc(db, 'store_directory', id), { storeId: id, storeName, status, expiryMs: upd.expiryMs, ...dirFlags(upd.features || S.stores.find(x => x.id === id)?.features) }, { merge: true });
+  b.set(doc(db, 'stores', id, 'store_public', 'settings'), { bizType: upd.bizType }, { merge: true });
   await b.commit(); expSent.delete(id); closeModal(); toast('Customer updated');
 });
 A.admBlock = id => {
@@ -2302,18 +2283,28 @@ A.admBlock = id => {
    22b. PLANS • FEATURE LOCKS • WHATSAPP/OTP • PAYMENTS • EXPIRY • ADMIN SETTINGS • STAFF LINK
    ===================================================================== */
 const ADM_PAGES = new Set(['admin', 'plans', 'payments', 'expiry', 'whatsapp', 'adminset']);
-const featOn = k => S.isSuper || !S.store || !S.store.features || S.store.features[k] === true;     // stores created before plans existed (no features object) keep everything unlocked
+const featOn = k => S.isSuper || !S.store || !S.store.features || S.store.features[k] === true || (NEWF.includes(k) && S.store.features[k] === undefined);     // stores created before plans existed (no features object) keep everything unlocked
 const featName = k => (FEATURES.find(f => f[0] === k) || [k, k])[1];
-const dirFlags = f => ({ online: f?.online !== false, whatsapp: f?.whatsapp !== false });
+const dirFlags = f => ({ online: f?.online !== false, whatsapp: f?.whatsapp !== false, returns: f?.returns !== false });
 const overLimit = (k, n) => { const m = num(S.store?.[k]); return !S.isSuper && m > 0 && n >= m; };
 const limitMsg = what => `Your plan allows only ${what === 'products' ? num(S.store?.maxProducts) + ' products' : num(S.store?.maxStaff) + ' staff accounts'}. Upgrade your plan to add more.`;
 const upgradeNotice = k => toast('🔒 ' + featName(k) + ' is not included in your ' + (S.store?.planName || '') + ' plan. Please upgrade.', 'err');
 const featLockHTML = k => card(`<div class="text-center py-10"><div class="text-5xl">🔒</div><div class="text-lg font-bold mt-2">${esc(featName(k))} is locked</div><p class="text-sm text-slate-500 mt-1">This feature is not included in your <b>${esc(S.store?.planName || '')}</b> plan.${isOwner() ? '' : ' Please ask the shop owner to upgrade.'}</p>${isOwner() ? `<button class="${BP} mt-4" onclick="A.renewForm()">Upgrade / Renew Plan</button>` : ''}</div>`);
-const navBtn = n => `<button class="nav-btn" data-p="${n.id}" onclick="A.go('${n.id}')">${n.label}${n.f && S.store && !featOn(n.f) ? '<span class="ml-auto">🔒</span>' : ''}${n.badge ? '<span id="bdg" class="ml-auto hidden bg-red-500 text-white text-xs rounded-full px-2 py-0.5"></span>' : ''}</button>`;
+const navBtn = n => { const m = /^(\S+)\s+([\s\S]*)$/.exec(n.label) || [0, '•', n.label]; return `<button class="nav-btn" data-p="${n.id}" title="${esc(m[2])}" onclick="A.go('${n.id}')"><span class="nav-ic">${m[1]}</span><span class="nav-txt">${m[2]}</span>${n.f && S.store && !featOn(n.f) ? '<span class="ml-auto nav-txt">🔒</span>' : ''}${n.badge ? '<span id="bdg" class="ml-auto hidden bg-red-500 text-white text-xs rounded-full px-2 py-0.5 nav-txt"></span>' : ''}</button>`; };
+const NAV_GROUPS = [{ ids: ['dashboard', 'pos', 'sales', 'inventory', 'barcode'] }, { id: 'g1', name: '🏭 Purchase & Party', ids: ['suppliers', 'purchase', 'due'] }, { id: 'g2', name: '🛒 Online Store', ids: ['orders', 'delivery', 'retreq'] }, { id: 'g3', name: '📈 Accounts & Reports', ids: ['expenses', 'reports', 'gst'] }, { ids: ['users', 'settings'] }];
 function navHTML(nav) {
   const shop = nav.filter(n => !n.super), main = nav.filter(n => n.super && n.grp !== 'system'), sys = nav.filter(n => n.super && n.grp === 'system');
-  const hd = t => `<div class="px-3 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">${t}</div>`;
-  return shop.map(navBtn).join('') + (S.isSuper ? (main.length ? hd('Main Menu') + main.map(navBtn).join('') : '') + (sys.length ? hd('System') + sys.map(navBtn).join('') : '') : '');
+  const hd = t => `<div class="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 nav-txt">${t}</div>`;
+  const open = LS.get('navOpen', {}), mini = LS.get('navMini', false), used = new Set();
+  let h = '';
+  NAV_GROUPS.forEach(g => {
+    const items = g.ids.map(id => shop.find(n => n.id === id)).filter(Boolean); items.forEach(n => used.add(n.id)); if (!items.length) return;
+    if (!g.id) { h += items.map(navBtn).join(''); return; }
+    const isOpen = mini || open[g.id] || items.some(n => n.id === S.page), m = /^(\S+)\s+([\s\S]*)$/.exec(g.name);
+    h += `<button class="grp-h" title="${esc(m[2])}" onclick="A.navGrp('${g.id}')"><span class="nav-ic">${m[1]}</span><span class="nav-txt flex-1 text-left">${m[2]}</span><span class="nav-txt chev">${isOpen ? '▾' : '▸'}</span></button><div class="grp-b ${isOpen ? '' : 'hidden'}">${items.map(navBtn).join('')}</div>`;
+  });
+  h += shop.filter(n => !used.has(n.id)).map(navBtn).join('');
+  return h + (S.isSuper ? (main.length ? hd('Main Menu') + main.map(navBtn).join('') : '') + (sys.length ? hd('System') + sys.map(navBtn).join('') : '') : '');
 }
 function plansSnap(snap) {
   const l = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => num(a.order) - num(b.order) || num(a.price) - num(b.price));
@@ -2376,7 +2367,7 @@ A.shTrackGo = () => run(async () => {
 /* ===================== SUBSCRIPTION PLANS PAGE ===================== */
 const featPreview = p => {
   const f = p?.features || {}, mp = num(p?.maxProducts), ms = num(p?.maxStaff);
-  return `<div class="border rounded-lg p-3 bg-slate-50 text-sm"><div class="font-semibold mb-1">Plan features${p ? ' — ' + esc(p.name) : ''}</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1">${FEATURES.map(([k, l]) => `<div class="${f[k] ? 'text-emerald-700' : 'text-slate-400 line-through'}">${f[k] ? '✔' : '✖'} ${l}</div>`).join('')}</div><div class="text-xs text-slate-500 mt-2">Max products: <b>${mp || 'Unlimited'}</b> • Max staff: <b>${ms || 'Unlimited'}</b></div></div>`;
+  return `<div class="border rounded-lg p-3 bg-slate-50 text-sm"><div class="font-semibold mb-1">Plan features${p ? ' — ' + esc(p.name) : ''}</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1">${FEATURES.map(([k, l]) => `<div class="${featVal(f, k) ? 'text-emerald-700' : 'text-slate-400 line-through'}">${featVal(f, k) ? '✔' : '✖'} ${l}</div>`).join('')}</div><div class="text-xs text-slate-500 mt-2">Max products: <b>${mp || 'Unlimited'}</b> • Max staff: <b>${ms || 'Unlimited'}</b></div></div>`;
 };
 PAGES.plans = () => {
   const html = title('🏷 Subscription Plans', `<button class="${BP}" onclick="A.planForm()" ${S.plansFromDb ? '' : 'disabled style="opacity:.5"'}>+ Create Plan</button>`) +
@@ -2401,7 +2392,7 @@ A.planForm = id => {
     <div><label class="${LBL}">Display order</label><input id="pl_o" type="number" class="${IN}" value="${num(p.order)}"></div>
     <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="pl_a" type="checkbox" ${p.active !== false ? 'checked' : ''}> Active (available when giving subscriptions)</label></div>
     <div class="col-span-2"><div class="flex justify-between items-center mb-1"><span class="${LBL} !mb-0">Features included (tick)</span><span class="text-xs"><button type="button" class="text-indigo-600" onclick="A.plAll(true)">Select all</button> · <button type="button" class="text-slate-500" onclick="A.plAll(false)">Clear</button></span></div>
-      <div class="grid sm:grid-cols-2 gap-2">${FEATURES.map(([k, l]) => `<label class="flex items-center gap-2 border rounded-lg px-3 py-2 text-sm cursor-pointer"><input id="pl_f_${k}" type="checkbox" ${p.features?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
+      <div class="grid sm:grid-cols-2 gap-2">${FEATURES.map(([k, l]) => `<label class="flex items-center gap-2 border rounded-lg px-3 py-2 text-sm cursor-pointer"><input id="pl_f_${k}" type="checkbox" ${featVal(p.features, k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
     ${id ? `<label class="col-span-2 flex items-center gap-2 text-sm bg-amber-50 border border-amber-200 rounded-lg p-2"><input id="pl_apply" type="checkbox" checked> Also apply these features &amp; limits (and the new name) to customers currently on this plan (${S.stores.filter(s => s.planName === p.name).length})</label>` : ''}
   </div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.plSave('${id || ''}')">Save Plan</button></div>`, true);
 };
@@ -2602,9 +2593,9 @@ window.addEventListener('keydown', e => { if (!$('#zoom')) return; e.stopImmedia
 
 /* ---------- POS: memo number + date ---------- */
 function nextNo(date) {
-  const pre = 'INV' + date.replace(/-/g, '').slice(2) + '-';
-  const n = S.sales.reduce((m, s) => String(s.no || '').startsWith(pre) ? Math.max(m, parseInt(String(s.no).slice(pre.length), 10) || 0) : m, 0);
-  return pre + String(n + 1).padStart(3, '0');
+  let n = 0;                                                    // continues from the highest serial ever used, so it never restarts on a new date
+  S.sales.forEach(s => { const m = /^INV\d*-(\d+)$/i.exec(String(s.no || '').trim()); if (m) n = Math.max(n, parseInt(m[1], 10) || 0); });
+  return 'INV-' + String(n + 1).padStart(4, '0');
 }
 function posMetaHTML() {
   const p = S.pos, d = p.date || today();
@@ -3000,7 +2991,7 @@ const gstSplit = s => {
 const bankLines = () => { const s = S.settings || {}; if (!s.showBank) return []; return [s.bankHolder && 'A/C Name: ' + s.bankHolder, s.bankName && 'Bank: ' + s.bankName, s.bankAcc && 'A/C No: ' + s.bankAcc, s.bankIfsc && 'IFSC: ' + s.bankIfsc, s.upiId && 'UPI: ' + s.upiId].filter(Boolean); };
 const bankBlock = (th, FS) => { const L = bankLines(); return L.length ? `<div style="margin-top:6px;font-size:${FS - 1}px;border-top:1px dashed #000;padding-top:4px"><b>Bank Details</b>${L.map(x => `<div>${esc(x)}</div>`).join('')}</div>` : ''; };
 const bankText = () => { const s = S.settings || {}; return [s.bankHolder && 'A/C Name: ' + s.bankHolder, s.bankName && 'Bank: ' + s.bankName, s.bankAcc && 'A/C No: ' + s.bankAcc, s.bankIfsc && 'IFSC: ' + s.bankIfsc].filter(Boolean).join('\n'); };
-const retOk = o => { const d = num(SH.st.returnDays) || 7; return !!SH.st.returnsOn && o.status === 'Delivered' && Date.now() - num(o.deliveredAt || o.ts) <= d * 864e5; };
+const retOk = o => { const d = num(SH.st.returnDays) || 7; return !!SH.st.returnsOn && SH.retPlan !== false && o.status === 'Delivered' && Date.now() - num(o.deliveredAt || o.ts) <= d * 864e5; };
 
 /* ---------- UPI link + QR ---------- */
 const upiLink = (pa, pn, am, tn) => `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn || '')}&am=${num(am).toFixed(2)}&cu=INR&tn=${encodeURIComponent(tn || '')}`;
@@ -3024,20 +3015,23 @@ const findByCode = code => {
 };
 function camOnCode(raw) {
   const code = String(raw || '').trim(); if (!code || !CAM.on) return;
+  const fill = String(CAM.ctx).startsWith('fill:');
+  if (fill) { const el = document.getElementById(CAM.ctx.slice(5)); if (el) { el.value = code; el.dispatchEvent(new Event('input')); } camBeep(); A.camStop(); toast('Barcode filled: ' + code); return; }
   if ($('#modal')) return;                                              // a size / variant picker is open — wait
   if (code === CAM.last && Date.now() - CAM.lastTs < 2500) return;     // same label still in front of the camera
   CAM.last = code; CAM.lastTs = Date.now();
   const msg = $('#camMsg'), hit = findByCode(code);
-  if (!hit) { toast('Barcode ' + code + ' not found in inventory', 'err'); if (msg) msg.textContent = '❌ ' + code + ' — not found'; return; }
+  if (!hit) { if (msg) msg.textContent = '❌ ' + code + ' — not in inventory'; A.bcAssign(code, CAM.ctx === 'pur' ? 'pur' : 'pos'); return; }
   camBeep(); if (msg) msg.textContent = '✅ ' + hit.name;
   if (CAM.ctx === 'pur') { PE.q = code; const q = $('#peQ'); if (q) q.value = code; A.peScan(); }
   else A.posScan(code);
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();    // keep the phone keyboard closed
 }
 A.camScan = async ctx => {
+  if (!featOn('scan')) return toast('Camera scan is not included in your plan', 'err');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('Camera is not available — open the app over https in Chrome / Safari', 'err');
   A.camStop(); CAM.ctx = ctx; CAM.last = ''; CAM.on = true;
-  const ov = document.createElement('div'); ov.id = 'camOv'; ov.className = 'fixed left-0 right-0 top-0 z-[45] bg-black shadow-2xl';
+  const ov = document.createElement('div'); ov.id = 'camOv'; ov.className = 'fixed left-0 right-0 top-0 ' + (String(ctx).startsWith('fill:') ? 'z-[70]' : 'z-[45]') + ' bg-black shadow-2xl';
   ov.innerHTML = `<div class="relative max-w-xl mx-auto"><video id="camV" playsinline muted autoplay class="w-full" style="height:34vh;object-fit:cover"></video><div class="absolute inset-0 pointer-events-none flex items-center justify-center"><div style="width:72%;height:44%;border:3px solid #22c55e;border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.35)"></div></div>
     <div class="absolute top-1 left-2 right-2 flex justify-between items-center text-white text-xs gap-2"><span id="camMsg" class="bg-black/60 rounded px-2 py-1 truncate">📷 Point at a barcode — it is added automatically</span><div class="flex gap-1 shrink-0"><button id="camT" class="bg-white/25 rounded px-2 py-1">🔦</button><button class="bg-red-600 rounded px-3 py-1 font-bold" onclick="A.camStop()">✕ Close</button></div></div></div>`;
   document.body.appendChild(ov);
@@ -3049,8 +3043,8 @@ A.camScan = async ctx => {
       CAM.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
       v.srcObject = CAM.stream; await v.play();
       CAM.timer = setInterval(async () => {
-        if (!CAM.on) return; if (S.page !== 'pos' && S.page !== 'purchase') return A.camStop();
-        if (v.readyState < 2 || $('#modal')) return;
+        if (!CAM.on) return; if (S.page !== 'pos' && S.page !== 'purchase' && !String(CAM.ctx).startsWith('fill:')) return A.camStop();
+        if (v.readyState < 2 || ($('#modal') && !String(CAM.ctx).startsWith('fill:'))) return;
         try { const r = await det.detect(v); if (r && r.length) camOnCode(r[0].rawValue); } catch (e) { }
       }, 250);
     } else {                                                            // iPhone / older browsers: ZXing fallback
@@ -3068,6 +3062,7 @@ A.camScan = async ctx => {
 
 /* ---------- Online payment QR (customer) ---------- */
 A.onlinePay = () => {
+  if (!featOn('onlinepay')) return toast('Online Pay QR is not included in your plan', 'err');
   if (!can('canCreateBill')) return toast('No permission to bill', 'err');
   const c = posCalc(), p = S.pos; if (!c.lines.length) return toast('Cart is empty', 'err');
   const st = S.settings, upi = String(st.upiId || '').trim();
@@ -3134,6 +3129,7 @@ A.supAdvice = (sid, a, mode, ref, left) => {
 };
 A.supWa = sid => { const s = S.suppliers.find(x => x.id === sid), a = num(val('sp_a')); if (a <= 0) return toast('Enter the amount first', 'err'); A.supAdvice(sid, a, val('sp_m'), val('sp_r').trim(), r2(num(s?.balance) - a)); };
 A.supQR = sid => {
+  if (!featOn('onlinepay')) return toast('Online Pay QR is not included in your plan', 'err');
   const s = S.suppliers.find(x => x.id === sid), a = r2(num(val('sp_a'))); if (a <= 0) return toast('Enter the amount first', 'err');
   if (!s.upi) { toast('Add this supplier’s UPI ID first', 'info'); return A.supEdit(sid); }
   Object.assign(SPQ, { sid, a, ref: val('sp_r').trim() });
@@ -3296,6 +3292,231 @@ A.gstAll = () => {
 };
 A.gstPrint = () => { const d = gstData(GS.tab), n = GST_TABS.find(t => t[0] === GS.tab)[1]; printHTML(`<div class="inv inv-a4"><h2>${esc(S.settings.storeName)} — ${esc(n)}</h2><div>GSTIN: ${esc(S.settings.gstin || '-')} • ${GS.from} to ${GS.to}</div><table><thead><tr>${d.head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${d.rows.map(x => `<tr>${x.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}<tr>${d.foot.map(c => `<th>${esc(c)}</th>`).join('')}</tr></tbody></table></div>`, 'a4'); };
 
+
+A.camFill = fid => A.camScan('fill:' + fid);
+
+/* ---------- keyboard: ↑ ↓ move over the search results, Enter picks the highlighted one ---------- */
+let KB = { i: -1, j: 0 };
+const kbRows = g => g ? [...g.children].filter(r => r.querySelector && r.querySelector('button:not([disabled])')) : [];
+const kbSizes = r => r ? [...r.querySelectorAll('button:not([disabled])')] : [];
+function kbMark(g) {
+  const rows = kbRows(g);
+  rows.forEach((r, n) => { r.classList.toggle('kb-row', n === KB.i); kbSizes(r).forEach((b, k) => b.classList.toggle('kb-hl', n === KB.i && k === KB.j)); });
+  const r = rows[KB.i]; if (r && r.scrollIntoView) r.scrollIntoView({ block: 'nearest' });
+}
+document.addEventListener('keydown', e => {
+  const t = e.target; if (!t || (t.id !== 'posQ' && t.id !== 'peQ')) return;
+  const g = document.getElementById(t.id === 'posQ' ? 'posGrid' : 'peGrid'); if (!g || g.classList.contains('hidden')) return;
+  const rows = kbRows(g); if (!rows.length) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); KB.i = e.key === 'ArrowDown' ? Math.min(rows.length - 1, KB.i + 1) : Math.max(0, KB.i - 1); KB.j = 0; kbMark(g); }
+  else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && KB.i >= 0) { const n = kbSizes(rows[KB.i]).length; if (n > 1) { e.preventDefault(); KB.j = e.key === 'ArrowRight' ? Math.min(n - 1, KB.j + 1) : Math.max(0, KB.j - 1); kbMark(g); } }
+  else if (e.key === 'Enter' && KB.i >= 0 && rows[KB.i]) { e.preventDefault(); e.stopImmediatePropagation(); const b = kbSizes(rows[KB.i])[KB.j] || kbSizes(rows[KB.i])[0]; KB.i = -1; KB.j = 0; if (b) b.click(); }
+  else if (e.key === 'Escape') { KB.i = -1; KB.j = 0; kbMark(g); g.classList.add('hidden'); }
+}, true);
+document.addEventListener('input', e => { if (e.target && (e.target.id === 'posQ' || e.target.id === 'peQ')) { KB.i = -1; KB.j = 0; } });
+{ const st = document.createElement('style'); st.textContent = '.kb-row{background:#eef2ff!important;box-shadow:inset 5px 0 0 #4f46e5;outline:2px solid #6366f1;outline-offset:-2px;border-radius:12px}.kb-hl{outline:3px solid #4f46e5!important;outline-offset:1px;background:#c7d2fe!important}'; document.head.appendChild(st); }
+
+/* ---------- invoice printing through a hidden frame (works on phones and when the page is busy) ---------- */
+function printViaFrame(html, fmt) {
+  const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
+  const d = f.contentWindow.document, css = [...document.querySelectorAll('style')].map(x => x.textContent).join('\n');
+  d.open(); d.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><style>${css}</style><style>${pageRule(fmt)}#printArea{display:block!important}html,body{background:#fff!important}</style></head><body><div id="printArea">${html}</div></body></html>`); d.close();
+  setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { console.error(e); printHTML(html, fmt); } setTimeout(() => f.remove(), 60000); }, 350);
+}
+A.printSale = (id, fmt) => {
+  const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize();
+  try { printViaFrame(invoiceHTML(s, f), f); } catch (e) { console.error(e); toast('Print error: ' + e.message, 'err'); }
+};
+
+
+/* ---------- put the product's OWN barcode (from the packet / label) on a product ---------- */
+const looksBarcode = t => /^[A-Za-z0-9._\-\/]{4,40}$/.test(String(t || '').trim()) && /\d/.test(t);
+let BCA = { code: '', ctx: 'pos', q: '' };
+A.bcAssign = (code, ctx) => { BCA = { code: String(code).trim(), ctx: ctx || 'pos', q: '' }; bcaShow(); };
+function bcaShow() {
+  const q = BCA.q.toLowerCase().trim(), l = (q ? S.items.filter(i => itemHay(i).includes(q)) : S.items.slice().sort((a, b) => num(b.updatedAt) - num(a.updatedAt))).slice(0, 15);
+  modal('🏷 Barcode not in inventory', `<div class="space-y-3"><div class="rounded-xl bg-amber-50 border border-amber-300 p-3 text-sm">Scanned barcode: <b class="text-lg">${esc(BCA.code)}</b><br>Choose the product it belongs to and it will replace that product's old barcode — or add it as a new product.</div>
+    <input id="bca_q" class="${IN}" placeholder="Search product name…" value="${esc(BCA.q)}" autocomplete="off" oninput="A.bcaQ(this.value)">
+    <div id="bca_l" class="space-y-1 max-h-[46vh] overflow-y-auto">${bcaRows(l)}</div>
+    ${can('canCreateEditStock') ? `<button class="${BP} w-full" onclick="A.bcaNew()">+ Add as a new product</button>` : ''}</div>`);
+  const e = $('#bca_q'); if (e && BCA.q) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); }
+}
+const bcaRows = l => l.map(i => `<div class="border rounded-lg p-2 bg-white"><div class="font-semibold text-sm truncate">${esc(i.name)} <span class="text-xs text-slate-400">${esc(i.color)}</span></div><div class="text-xs text-slate-500 mb-1">Current barcode: ${esc(i.sku)}</div><div class="flex flex-wrap gap-1"><button class="${BG} !py-1 text-xs" onclick="A.bcaSet('${i.id}','')">Use for this product</button>${variantsOf(i).map(v => `<button class="${BG} !py-1 text-xs" onclick="A.bcaSet('${i.id}','${v.id}')">for ${esc(v.label)}</button>`).join('')}</div></div>`).join('') || '<div class="text-center text-slate-400 py-6">No product found</div>';
+A.bcaQ = v => { BCA.q = v; const l = (v.trim() ? S.items.filter(i => itemHay(i).includes(v.toLowerCase().trim())) : S.items).slice(0, 15), e = $('#bca_l'); if (e) e.innerHTML = bcaRows(l); };
+A.bcaSet = (id, vid) => run(async () => {
+  if (!can('canCreateEditStock')) throw new Error('No permission to change product barcodes');
+  const it = S.items.find(x => x.id === id); if (!it) return;
+  const used = usedCodes(id, vid ? [it.sku] : []), code = checkBarcode(BCA.code, '', used);
+  if (vid) { const vs = variantsOf(it).map(v => v.id === vid ? { ...v, barcode: code } : v); await updateDoc(sdoc('items', id), { variants: vs, updatedAt: Date.now() }); it.variants = vs; await syncMirror(id, it); }
+  else { await updateDoc(sdoc('items', id), { sku: code, updatedAt: Date.now() }); it.sku = code; await syncMirror(id, it); }
+  closeModal(); toast('Barcode saved for ' + it.name);
+  if (BCA.ctx === 'pur') { PE.q = code; A.peScan(); } else A.posScan(code);
+});
+A.bcaNew = () => { closeModal(); A.quickAdd(BCA.ctx === 'pur' ? 'pur' : 'pos'); setTimeout(() => { const e = $('#q_sku'); if (e) e.value = BCA.code; }, 80); };
+
+/* =====================================================================
+   UPDATE 6 — column engine • last-scanned position • purchase price in search • compact shell • grouped sidebar
+   • mobile layout • close app • online store: zoom / share / my orders
+   ===================================================================== */
+const isMob = () => window.innerWidth < 768;
+const POS_DEF = { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false, netpre: false, bar: false, total: true, profit: false };
+const PE_DEF = { sno: true, img: true, item: true, bar: false, cat: true, var: true, qty: true, mrp: true, disc: true, sale: true, cost: true, total: true };
+const PVIEW = { ...PE_DEF, order: [], fixed: 0, ...LS.get('peView', {}) };
+const HL = { pos: '', pur: '' };
+const barOf = (it, key) => vOf(it, key)?.barcode || it?.sku || '';
+const colsOrder = (V, defs) => { const keys = defs.map(d => d.k), o = (V.order || []).filter(k => keys.includes(k)); keys.forEach(k => { if (!o.includes(k)) o.push(k); }); return o; };
+const colOn = (V, d) => d.always || (d.on ? d.on() : !!V[d.k]);
+const colsVisible = (V, defs) => colsOrder(V, defs).map(k => defs.find(d => d.k === k)).filter(d => d && (d.ok ? d.ok() : true) && colOn(V, d));
+
+/* ---- POS columns ---- */
+const posDefs = () => [
+  { k: 'sno', label: 'S.No.', td: (l, i) => `<td class="text-slate-500">${i + 1}</td>` },
+  { k: 'img', label: 'Image', td: l => `<td>${thumbImg(l.it.photo, 'w-9 h-9')}</td>` },
+  { k: 'item', label: 'Item / Description', td: l => { const gst = num(l.it.gst), stk = num(l.it.sizeStock?.[l.size]); return `<td class="min-w-[150px]"><div class="font-semibold">${esc(l.name || l.it.name)}</div><div class="flex flex-wrap gap-1 mt-0.5 text-[10px]"><span class="chip bg-slate-100">${esc(lineLbl(l, l.it.id ? l.it : null))}</span><span class="chip bg-sky-50 text-sky-700">Stock: ${l.it.noStock ? '∞' : stk}</span>${gst ? `<span class="chip bg-amber-50 text-amber-700">GST ${gst}%</span>` : ''}</div></td>`; } },
+  { k: 'bar', label: 'Barcode', td: l => `<td class="text-slate-500 whitespace-nowrap">${esc(barOf(l.it, l.size))}</td>` },
+  { k: 'qty', label: 'Qty', td: (l, i) => `<td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-12 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.posQty(${i},1)">+</button><div class="text-[10px] text-slate-400 text-center">${esc((l.it.unit || 'pcs').toUpperCase())}</div></td>` },
+  { k: 'free', label: 'Free Qty', td: (l, i) => `<td><input type="number" min="0" value="${num(l.free)}" onchange="A.posFree(${i},this.value)" class="border rounded w-12 text-center py-0.5"></td>` },
+  { k: 'mrp', label: 'MRP', td: l => `<td class="text-slate-500 whitespace-nowrap">${money(l.mrp)}</td>` },
+  { k: 'pur', label: 'Purchase Rate', ok: () => can('canViewCostPrice'), td: l => `<td class="text-slate-500 whitespace-nowrap">${money(costOf(l.it, l.size))}</td>` },
+  { k: 'sell', label: 'Rate', td: (l, i) => `<td><input type="number" min="0" value="${num(l.price)}" oninput="A.posLine(${i},'price',this.value)" class="border rounded w-20 px-1 py-0.5"></td>` },
+  { k: 'disc', label: 'Discount', td: (l, i) => { const dt = String(l.dtxt ?? ''), isP = dt.includes('%'), dv = dt ? pf(dt) : ''; return `<td class="whitespace-nowrap"><input id="dv_${i}" type="number" min="0" step="any" value="${dv}" oninput="A.posDisc(${i})" class="border rounded w-14 px-1 py-0.5"> <select id="du_${i}" onchange="A.posDisc(${i})" class="border rounded px-1 py-0.5"><option value="₹" ${isP ? '' : 'selected'}>₹</option><option value="%" ${isP ? 'selected' : ''}>%</option></select></td>`; } },
+  { k: 'netpre', label: 'Net Rate (Pre-Tax)', td: (l, i) => `<td class="whitespace-nowrap" id="lnp_${i}">${money(l.qty ? l.net / l.qty * 100 / (100 + num(l.it.gst)) : 0)}</td>` },
+  { k: 'net', label: 'Net Rate (Post-Tax)', td: (l, i) => `<td class="whitespace-nowrap" id="ln_${i}">${money(l.qty ? l.net / l.qty : 0)}</td>` },
+  { k: 'total', label: 'Total (₹)', thc: 'text-right', td: (l, i) => `<td class="text-right whitespace-nowrap"><b id="la_${i}">${money(l.net)}</b><div id="ls_${i}" class="text-[10px] text-emerald-600">${savedTxt(l)}</div></td>` },
+  { k: 'profit', label: '✂️ Profit', thc: 'text-right', ok: () => can('canViewProfit'), on: () => VIEW.profit || S.pos.showProfit, td: (l, i) => `<td class="text-right whitespace-nowrap" id="lp_${i}">${profitCell(l)}</td>` },
+  { k: 'act', label: 'Actions', always: true, td: (l, i) => `<td class="whitespace-nowrap"><button title="Edit item" onclick="A.posEdit(${i})">✏️</button> <button class="text-red-500" title="Remove" onclick="A.posRm(${i})">🗑</button></td>` }
+];
+function posDeskHTML(c) {
+  const cols = colsVisible(VIEW, posDefs());
+  const head = `<tr>${cols.map(d => `<th data-c="${d.k}" class="${d.thc || ''}">${d.k === 'act' ? '' : d.label}</th>`).join('')}</tr>`;
+  const rows = c.lines.length ? c.lines.map((l, i) => `<tr class="${HL.pos === l.itemId + '|' + l.size ? 'row-hl' : ''}">${cols.map(d => d.td(l, i).replace('<td', '<td data-c="' + d.k + '"')).join('')}</tr>`).join('')
+    : `<tr><td colspan="${cols.length}" class="text-center text-slate-400 py-12"><div class="text-4xl mb-1">🔍</div>Scan a barcode or search an item above to add a new row</td></tr>`;
+  return `<div class="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200"><table class="tbl text-xs"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
+}
+/* ---- phone layout: the cart as cards ---- */
+function posCardsHTML(c) {
+  if (!c.lines.length) return `<div class="flex-1 text-center text-slate-400 py-10"><div class="text-4xl mb-1">📷</div>Scan a barcode or search an item to add it</div>`;
+  return `<div class="flex-1 min-h-0 overflow-auto space-y-2">${c.lines.map((l, i) => `<div class="rounded-xl border bg-white p-2 ${HL.pos === l.itemId + '|' + l.size ? 'row-hl' : ''}"><div class="flex gap-2">${thumbImg(l.it.photo, 'w-12 h-12')}<div class="min-w-0 flex-1"><div class="font-semibold text-sm leading-tight">${esc(l.name || l.it.name)}</div><div class="text-[11px] text-slate-500">${esc(lineLbl(l, l.it.id ? l.it : null))} • Stock ${l.it.noStock ? '∞' : num(l.it.sizeStock?.[l.size])}</div></div><div class="text-right"><b id="la_${i}" class="text-base">${money(l.net)}</b><div id="ls_${i}" class="text-[10px] text-emerald-600">${savedTxt(l)}</div></div></div>
+    <div class="flex items-center gap-2 mt-2"><button class="${BG} !px-3" onclick="A.posQty(${i},-1)">−</button><input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-14 text-center py-1"><button class="${BG} !px-3" onclick="A.posQty(${i},1)">+</button><span class="text-xs text-slate-500 ml-1">₹</span><input type="number" min="0" value="${num(l.price)}" oninput="A.posLine(${i},'price',this.value)" class="border rounded w-20 px-1 py-1"><span class="flex-1"></span><button class="text-lg" onclick="A.posEdit(${i})">✏️</button><button class="text-lg text-red-500" onclick="A.posRm(${i})">🗑</button></div></div>`).join('')}</div>`;
+}
+/* ---- Purchase columns ---- */
+const peDefs = () => {
+  const inp = (i, k, v, w) => `<input id="peL_${k}_${i}" type="number" min="0" step="any" value="${v || ''}" oninput="A.peSet(${i},'${k}',this.value)" class="border rounded ${w} px-1 py-0.5">`;
+  return [
+    { k: 'sno', label: 'S.No.', td: (l, i) => `<td class="text-slate-500">${i + 1}</td>` },
+    { k: 'img', label: 'Image', td: (l, i, it) => `<td>${thumbImg(it.photo, 'w-9 h-9')}</td>` },
+    { k: 'item', label: 'Item / Description', td: (l, i, it) => `<td class="min-w-[140px]"><div class="font-semibold">${esc(it.name)}</div><div class="text-[10px] text-slate-500">Current stock: ${num(it.sizeStock?.[l.size])}${it.color ? ' • ' + esc(it.color) : ''}</div></td>` },
+    { k: 'bar', label: 'Barcode', td: (l, i, it) => `<td class="text-slate-500 whitespace-nowrap">${esc(barOf(it, l.size))}</td>` },
+    { k: 'cat', label: 'Category', td: (l, i, it) => `<td class="whitespace-nowrap"><select id="peCat_${i}" class="border rounded px-1 py-0.5 text-xs max-w-[90px]" onchange="A.peCat(${i},this.value)" ${can('canCreateEditStock') ? '' : 'disabled'}>${catOptions(l.category ?? it.category ?? '')}</select>${can('canCreateEditStock') ? ` <button class="${BG} !px-1.5 !py-0" title="New category" onclick="A.catNew('peCat_${i}')">+</button>` : ''}</td>` },
+    { k: 'var', label: 'Variant', td: (l, i, it) => `<td><select class="border rounded px-1 py-0.5 text-xs" onchange="A.peSet(${i},'size',this.value)">${peKeys(it).map(k => `<option value="${k}" ${l.size === k ? 'selected' : ''}>${esc(vLabel(it, k))}</option>`).join('')}</select></td>` },
+    { k: 'qty', label: 'Qty', td: (l, i) => `<td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.peQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" oninput="A.peSet(${i},'qty',this.value)" class="border rounded w-14 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.peQty(${i},1)">+</button></td>` },
+    { k: 'mrp', label: 'MRP', td: (l, i) => `<td>${inp(i, 'mrp', l.mrp, 'w-16')}</td>` },
+    { k: 'disc', label: 'Disc %', td: (l, i) => `<td>${inp(i, 'disc', l.disc ?? discOf(l.mrp, l.price), 'w-12')}</td>` },
+    { k: 'sale', label: 'Sale Price (Rate)', td: (l, i) => `<td>${inp(i, 'price', l.price, 'w-16')}</td>` },
+    { k: 'cost', label: 'Purchase Price', td: (l, i) => `<td>${inp(i, 'cost', l.cost, 'w-16')}</td>` },
+    { k: 'total', label: 'Total (₹)', thc: 'text-right', td: (l, i) => `<td class="text-right font-bold whitespace-nowrap" id="pt_${i}">${money(l.qty * l.cost)}</td>` },
+    { k: 'act', label: 'Actions', always: true, td: (l, i) => `<td><button class="text-red-500" title="Remove" onclick="A.peRm(${i})">🗑</button></td>` }
+  ];
+};
+/* ---- shared "Customize Columns" panel (drag & drop, fixed columns, reset) ---- */
+const COLCFG = { pos: { V: () => VIEW, defs: posDefs, key: 'posView', def: POS_DEF, redo: () => posRender() }, pur: { V: () => PVIEW, defs: peDefs, key: 'peView', def: PE_DEF, redo: () => peRender() } };
+const colSave = k => LS.set(COLCFG[k].key, COLCFG[k].V());
+function colPanel(kind) {
+  const C = COLCFG[kind], V = C.V(), defs = C.defs();
+  return `<div class="absolute right-3 top-14 z-30 w-72 bg-white border rounded-xl shadow-xl p-3 text-sm max-h-[70vh] overflow-y-auto"><div class="flex justify-between items-center mb-1"><b>Customize Columns</b><button class="text-indigo-600 text-xs font-semibold" onclick="A.colReset('${kind}')">Reset</button></div><div class="text-[11px] text-slate-500 mb-1">Tick = show • drag ⠿ (or ▲▼) to reorder</div>
+  ${colsOrder(V, defs).map(k => defs.find(d => d.k === k)).filter(d => d && (!d.ok || d.ok())).map(d => `<div draggable="true" ondragstart="A.colDrag(event,'${d.k}')" ondragover="event.preventDefault()" ondrop="A.colDrop(event,'${kind}','${d.k}')" class="flex items-center gap-2 py-1 border-b border-slate-100"><span class="cursor-grab text-slate-400 select-none">⠿</span><label class="flex-1 flex items-center gap-2 ${d.always ? 'opacity-60' : 'cursor-pointer'}"><input type="checkbox" ${colOn(V, d) ? 'checked' : ''} ${d.always ? 'disabled' : ''} onchange="A.colView('${kind}','${d.k}',this.checked)"> ${d.label}</label><button class="text-xs px-1" onclick="A.colMove('${kind}','${d.k}',-1)">▲</button><button class="text-xs px-1" onclick="A.colMove('${kind}','${d.k}',1)">▼</button></div>`).join('')}
+  <div class="mt-2 flex items-center gap-2"><label class="text-xs font-semibold">Fixed columns</label><select class="border rounded px-2 py-1 text-sm" onchange="A.colFix('${kind}',this.value)">${[0, 1, 2, 3].map(n => `<option ${num(V.fixed) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div><button class="${BG} w-full mt-2 !py-1" onclick="A.colClose('${kind}')">Close</button></div>`;
+}
+A.colView = (kind, k, on) => { const V = COLCFG[kind].V(); V[k] = !!on; if (kind === 'pos' && k === 'profit') S.pos.showProfit = !!on; colSave(kind); COLCFG[kind].redo(); if (kind === 'pos') posGridRefresh(); };
+A.colMove = (kind, k, dir) => { const C = COLCFG[kind], V = C.V(), defs = C.defs(), o = colsOrder(V, defs), vis = o.filter(x => { const d = defs.find(z => z.k === x); return !d.ok || d.ok(); }), i = vis.indexOf(k), j = i + dir; if (i < 0 || j < 0 || j >= vis.length) return; const a = o.indexOf(k), b = o.indexOf(vis[j]); o.splice(a, 1); o.splice(b, 0, k); V.order = o; colSave(kind); C.redo(); };
+A.colDrag = (e, k) => { try { e.dataTransfer.setData('text/plain', k); e.dataTransfer.effectAllowed = 'move'; } catch (x) { } };
+A.colDrop = (e, kind, to) => { e.preventDefault(); const from = e.dataTransfer.getData('text/plain'); if (!from || from === to) return; const C = COLCFG[kind], V = C.V(), o = colsOrder(V, C.defs()); o.splice(o.indexOf(from), 1); o.splice(o.indexOf(to), 0, from); V.order = o; colSave(kind); C.redo(); };
+A.colFix = (kind, n) => { COLCFG[kind].V().fixed = Math.max(0, Math.floor(num(n))); colSave(kind); COLCFG[kind].redo(); };
+A.colReset = kind => { const C = COLCFG[kind], V = C.V(); Object.assign(V, C.def, { order: [], fixed: 0 }); if (kind === 'pos') S.pos.showProfit = false; colSave(kind); C.redo(); if (kind === 'pos') posGridRefresh(); };
+A.colClose = kind => { if (kind === 'pos') S.pos.colOpen = false; else PE.colOpen = false; COLCFG[kind].redo(); };
+A.peCols = () => { PE.colOpen = !PE.colOpen; peRender(); };
+function stickCols(root, n) {
+  const t = root && root.querySelector('table'); n = Math.floor(num(n)); if (!t || n < 1) return;
+  const ths = [...t.querySelectorAll('thead th')]; let left = 0;
+  for (let c = 0; c < Math.min(n, ths.length - 1); c++) { const w = ths[c].offsetWidth; t.querySelectorAll('tr').forEach(tr => { const cell = tr.children[c]; if (!cell || cell.colSpan > 1) return; const hd = tr.parentElement.tagName === 'THEAD'; Object.assign(cell.style, { position: 'sticky', left: left + 'px', zIndex: hd ? 3 : 2, background: hd ? '#f8fafc' : '#fff' }); }); left += w; }
+}
+const afterTbl = (sel, n) => { if (!isMob()) stickCols($(sel), n); };
+{ const r0 = posRender; posRender = () => { r0(); afterTbl('#posTbl', VIEW.fixed); }; const p0 = peRender; peRender = () => { p0(); afterTbl('#peTbl', PVIEW.fixed); }; }
+{ const a = PAGES.pos; PAGES.pos = () => { const r = a(); const x = r.after; r.after = () => { x && x(); afterTbl('#posTbl', VIEW.fixed); }; return r; }; const b = PAGES.purchase; PAGES.purchase = () => { const r = b(); const x = r.after; r.after = () => { x && x(); afterTbl('#peTbl', PVIEW.fixed); }; return r; }; }
+
+/* ---- where the last scanned / added item goes: top or bottom ---- */
+const scanTop = () => LS.get('scanPos', 'top') !== 'bottom';
+const scanPosLbl = () => scanTop() ? '⬆ Newest on top' : '⬇ Newest at bottom';
+A.scanPosToggle = () => { LS.set('scanPos', scanTop() ? 'bottom' : 'top'); document.querySelectorAll('.sp-btn').forEach(b => b.textContent = scanPosLbl()); toast(scanTop() ? 'New items are added at the TOP of the list' : 'New items are added at the BOTTOM of the list', 'info'); };
+const bumpLine = (arr, L) => { const i = arr.indexOf(L); if (i >= 0) arr.splice(i, 1); if (scanTop()) arr.unshift(L); else arr.push(L); };
+const flashRow = k => setTimeout(() => { HL[k] = ''; document.querySelectorAll('.row-hl').forEach(e => e.classList.remove('row-hl')); }, 1500);
+{
+  const add0 = A.posAdd;
+  A.posAdd = (id, key) => {
+    const L0 = S.pos.cart.find(l => l.itemId === id && l.size === key), q0 = L0 ? num(L0.qty) : -1, n0 = S.pos.cart.length;
+    add0(id, key);
+    const L = S.pos.cart.find(l => l.itemId === id && l.size === key); if (!L || (L0 && num(L.qty) === q0 && S.pos.cart.length === n0)) return;
+    bumpLine(S.pos.cart, L); HL.pos = id + '|' + key; posRender(); flashRow('pos');
+    const sc = $('#posTbl .overflow-auto'); if (sc) sc.scrollTop = scanTop() ? 0 : sc.scrollHeight;
+  };
+  const pe0 = peAddLine;
+  peAddLine = (it, key) => {
+    key = key || peDefKey(it); pe0(it, key);
+    const L = PE.lines.find(l => l.itemId === it.id && l.size === key); if (!L) return;
+    bumpLine(PE.lines, L); HL.pur = it.id + '|' + key; peRender(); flashRow('pur');
+    const sc = $('#peTbl .overflow-auto'); if (sc) sc.scrollTop = scanTop() ? 0 : sc.scrollHeight;
+  };
+}
+/* ---- purchase price inside the POS search list (can be hidden) ---- */
+const ppOn = () => can('canViewCostPrice') && LS.get('showPP', true) !== false;
+const ppLbl = () => ppOn() ? '👁 PP: ON' : '🙈 PP: OFF';
+A.togglePP = () => { LS.set('showPP', !(LS.get('showPP', true) !== false)); document.querySelectorAll('.pp-btn').forEach(b => b.textContent = ppLbl()); posGridRefresh(); };
+
+/* ---- shell: grouped / collapsible sidebar, bottom bar on phones, close app ---- */
+A.navGrp = id => { const o = LS.get('navOpen', {}); o[id] = !o[id]; LS.set('navOpen', o); const nv = $('#side nav'); if (nv) { nv.innerHTML = navHTML(navAllowed()); updateBadges(); } };
+A.navMini = () => { LS.set('navMini', !LS.get('navMini', false)); const s = $('#side'); if (s) s.classList.toggle('mini', LS.get('navMini', false)); const nv = $('#side nav'); if (nv) { nv.innerHTML = navHTML(navAllowed()); updateBadges(); } };
+function botNavHTML() {
+  const al = navAllowed(), pick = ['dashboard', 'pos', 'sales', 'inventory'].map(id => al.find(n => n.id === id)).filter(Boolean);
+  return `<nav id="botnav" class="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t flex">${pick.map(n => { const m = /^(\S+)\s+([\s\S]*)$/.exec(n.label) || [0, '•', n.label]; return `<button data-p="${n.id}" class="flex-1 py-1.5 text-center text-[11px] text-slate-600" onclick="A.go('${n.id}')"><div class="text-lg leading-none">${m[1]}</div>${esc(m[2].replace(/ \(.*/, '').split(' ')[0])}</button>`; }).join('')}<button class="flex-1 py-1.5 text-center text-[11px] text-slate-600" onclick="A.menu()"><div class="text-lg leading-none">☰</div>More</button></nav>`;
+}
+{
+  const ub0 = updateBadges; updateBadges = () => { ub0(); document.querySelectorAll('#botnav [data-p]').forEach(b => b.classList.toggle('!text-indigo-700', b.dataset.p === S.page)); };
+  const as0 = applySide; applySide = () => { as0(); const s = $('#side'); if (s) s.classList.toggle('mini', !!LS.get('navMini', false)); document.body.classList.toggle('fsmode', S.page === 'pos' || S.page === 'purchase'); };
+  let wasMob = isMob(); window.addEventListener('resize', () => { const m = isMob(); if (m !== wasMob) { wasMob = m; if (S.user && $('#content') && !$('#modal')) renderPage(); } });
+}
+A.closeApp = () => modal('Close app?', `<div class="text-center space-y-3"><div class="text-lg">আপনি কি সফটওয়্যারটি বন্ধ করতে চান?<br><span class="text-sm text-slate-500">Close the app?</span></div><div class="flex gap-2 justify-center"><button class="${BG}" onclick="A.closeModal()">No</button><button class="${BR}" onclick="A.closeAppGo()">Yes, close</button></div></div>`);
+A.closeAppGo = () => {
+  closeModal(); try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { }
+  window.close();
+  setTimeout(() => { if (!window.closed) $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6 text-center"><div class="bg-white rounded-2xl shadow p-8 max-w-sm"><div class="text-5xl">👋</div><div class="font-bold text-lg mt-2">এখন উইন্ডোটি বন্ধ করতে পারেন</div><p class="text-sm text-slate-500 mt-1">You can close this window now.</p><button class="${BP} mt-4" onclick="location.reload()">Open again</button></div></div>`; }, 300);
+};
+
+/* ---- online store: photo zoom + share, my orders ---- */
+A.zoomX = closeZoom;
+A.shZoom = (id, n) => {
+  const i = SH.items.find(x => x.id === id); if (!i) return; const ph = shPhotos(i); if (!ph.length) return;
+  n = ((num(n) % ph.length) + ph.length) % ph.length; closeZoom();
+  const link = base() + '?store=' + encodeURIComponent(SID) + '&p=' + encodeURIComponent(id), price = (shKeys(i).length ? Math.min(...shKeys(i).map(k => priceOf(i, k))) : num(i.price)), text = `${i.name} — ${money(price)}\n${link}`;
+  const z = document.createElement('div'); z.id = 'zoom'; z.onclick = closeZoom;
+  z.innerHTML = `<button onclick="event.stopPropagation();A.zoomX()">×</button><img src="${esc(ph[n])}" style="height:76vh" onclick="event.stopPropagation()">
+    <div style="position:absolute;left:0;right:0;bottom:10px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;padding:0 8px" onclick="event.stopPropagation()">
+    ${ph.length > 1 ? `<a href="#" style="background:#fff;border-radius:999px;padding:6px 14px;font-weight:700" onclick="event.preventDefault();A.shZoom('${id}',${n - 1})">‹</a><span style="color:#fff;font-size:13px">${n + 1}/${ph.length}</span><a href="#" style="background:#fff;border-radius:999px;padding:6px 14px;font-weight:700" onclick="event.preventDefault();A.shZoom('${id}',${n + 1})">›</a>` : ''}
+    <a target="_blank" rel="noopener" style="background:#16a34a;color:#fff;border-radius:999px;padding:6px 14px;font-weight:700" href="https://wa.me/?text=${encodeURIComponent(text)}">WhatsApp</a>
+    <a target="_blank" rel="noopener" style="background:#1877f2;color:#fff;border-radius:999px;padding:6px 14px;font-weight:700" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}">Facebook</a>
+    ${navigator.share ? `<a href="#" style="background:#fff;border-radius:999px;padding:6px 14px;font-weight:700" onclick="event.preventDefault();navigator.share({title:'${esc(i.name).replace(/'/g, '')}',text:'${esc(i.name).replace(/'/g, '')}',url:'${link}'}).catch(()=>{})">Share…</a>` : ''}</div>`;
+  document.body.appendChild(z);
+};
+const MYO = () => { try { return JSON.parse(localStorage.getItem('myOrders_' + SID) || '[]'); } catch (e) { return []; } };
+A.shMy = async () => {
+  const l = MYO(); modal('📦 My Orders', `<div id="mo_l" class="space-y-2"><div class="text-center text-slate-400 py-6">${l.length ? 'Loading…' : 'No orders from this phone yet.'}</div></div>`);
+  if (!l.length) return;
+  const out = [];
+  for (const m of l) { try { const d = await getDoc(sdoc('online_orders', m.id)); out.push(d.exists() ? { ...d.data(), _id: m.id } : { no: m.no, ts: m.ts, _gone: 1 }); } catch (e) { out.push({ no: m.no, ts: m.ts, _err: 1 }); } }
+  const el = $('#mo_l'); if (!el) return;
+  el.innerHTML = out.map(o => o._gone || o._err ? `<div class="border rounded-lg p-2 text-sm"><b>${esc(o.no)}</b> <span class="text-xs text-slate-400">${o._err ? 'status could not be loaded' : 'order not found'}</span></div>` :
+    `<div class="border rounded-lg p-3 text-sm"><div class="flex justify-between items-center"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)} • ${o.type === 'pickup' ? 'Store pickup' : 'Home delivery'}</div><div class="text-xs mt-1">${(o.lines || []).map(x => esc(x.name) + ' × ' + x.qty).join(', ')}</div>${o.deliveryNote ? `<div class="text-xs mt-1 text-slate-600">📝 ${esc(o.deliveryNote)}</div>` : ''}${o.status === 'Delivered' && retOk(o) ? `<button class="${BG} mt-2 !py-1" onclick="A.shRetForm('${esc(o.no)}','${esc(o.buyerPhone || '')}')">↩ Request return</button>` : ''}</div>`).join('') + (SH.st.whatsapp ? `<a class="${BGR} inline-block mt-2" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}">💬 Message the shop</a>` : '') + `<button class="${BG} mt-2 ml-2" onclick="A.shMy()">⟳ Refresh</button>`;
+};
+
 /* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
 /* public (non-secret) config: relay URL + automation switches, payment / support details */
 onSnapshot(doc(db, 'public_config', 'whatsapp'), d => { S.waPub = d.exists() ? d.data() : {}; if (!S.user && $('#lgForm') && S.loginMode !== 'p' && !val('lgId') && !val('lgPw')) renderLogin(); }, () => { });
@@ -3307,12 +3528,12 @@ if (view === 'shop') startShop(); else if (view === 'receipt') startReceipt(); e
 const hist = [];
 const go0 = A.go; A.go = p => { if (p !== S.page) hist.push(S.page); go0(p); };
 A.back = () => { closeModal(); const p = hist.pop(); if (p) go0(p); };
-function topBar() {
-  const ph = esc(PAYMENT.supportPhone || ''), w = PAYMENT.supportWhatsapp;
-  return `<div class="flex items-center justify-between gap-2 px-2 py-1.5 bg-gradient-to-r from-indigo-600 via-fuchsia-600 to-rose-500 text-white text-sm shadow">
-    <button class="bg-white/20 hover:bg-white/30 rounded-full px-3 py-1 font-semibold" onclick="A.back()">← Back</button>
-    <div class="flex flex-wrap gap-2 items-center justify-end">${ph ? `<a class="bg-white text-indigo-700 font-bold rounded-full px-3 py-1 shadow" href="tel:${ph}">🎧 সাপোর্ট: ${ph} 📞</a>` : ''}${w ? `<button class="bg-green-500 hover:bg-green-600 text-white font-bold rounded-full px-3 py-1 shadow animate-pulse" onclick="A.complaintForm()">😟 WhatsApp অভিযোগ 💬</button>` : ''}</div></div>`;
+function topRowInner() {
+  const ph = esc(PAYMENT.supportPhone || ''), w = PAYMENT.supportWhatsapp, d = S.store && !S.lock && S.user && !S.user.isDelivery ? daysLeft(S.store) : 99;
+  const chip = d <= REMIND_DAYS ? `<span class="bg-amber-200 text-amber-900 rounded-full px-2 py-0.5 font-semibold whitespace-nowrap">⏰ <span class="hidden sm:inline">Subscription expires in </span>${d} day${d === 1 ? '' : 's'}${isOwner() ? ` <button class="underline font-bold ml-1" onclick="A.renewForm()">Renew Now</button>` : ''}</span>` : '';
+  return `<button class="tb-b" onclick="A.back()">← Back</button>${chip}<span class="flex-1"></span>${ph ? `<a class="tb-b !bg-white !text-indigo-700" href="tel:${ph}">🎧<span class="hidden sm:inline"> ${ph}</span> 📞</a>` : ''}${w ? `<button class="tb-b !bg-green-500 animate-pulse" onclick="A.complaintForm()">😟<span class="hidden sm:inline"> WhatsApp অভিযোগ</span> 💬</button>` : ''}<button class="tb-b !bg-red-600" title="Close app" onclick="A.closeApp()">✕</button>`;
 }
+function topBar() { return `<div id="topRow" class="flex items-center gap-1.5 px-2 py-0.5 bg-gradient-to-r from-indigo-600 via-fuchsia-600 to-rose-500 text-white text-xs">${topRowInner()}</div>`; }
 A.cashCalc = () => {
   const t = today(), m = cashMap(), c = m[t] || ZERO;
   const rows = [['আগের ক্যাশ (Opening)', openingCash(t, m)], ['+ ক্যাশ সেল', c.sales], ['+ কাস্টমার বাকি জমা (ক্যাশ)', c.due], ['− মাল কেনা', -c.pur], ['− সাপ্লায়ার পেমেন্ট', -c.sup], ['− খরচ', -c.exp], ['− রিটার্ন ফেরত', -c.ret], ['ড্রয়ারে মোট ক্যাশ', closingCash(t, m)]];
