@@ -204,7 +204,7 @@ const can = k => isOwner() || S.user?.permissions?.[k] === true;
 const DEF_SETTINGS = { storeName: 'My Store', tagline: '', address: '', phone: '', email: '', gstin: '', deliveryCharge: 50, freeDelivery: 1000, pickup: true, whatsapp: '', footer: 'Exchange within 7 days with bill. No cash refund.', invoiceFormat: 'thermal', lowStock: 5, upiId: '' };
 const S = {
   user: null, page: 'dashboard', settings: { ...DEF_SETTINGS }, loaded: {},
-  items: [], customers: [], suppliers: [], sales: [], returns: [], purchases: [], expenses: [], orders: [], users: [], duePays: [], supPays: [], retReqs: [], cash: {},
+  items: [], customers: [], suppliers: [], sales: [], returns: [], purchases: [], expenses: [], orders: [], users: [], duePays: [], supPays: [], retReqs: [], settles: [], cash: {},
   pos: { cart: [], cust: '', billDisc: 0, discType: '₹', q: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, showProfit: false, colOpen: false, charges: [], date: '', memo: '', editId: '', orig: null }, bc: null, flt: {},
   inv: { q: '', cat: '' }, ordF: 'Pending', expTab: 'exp', cashDate: today(), dueQ: '', userF: 'all',
   rep: { tab: 'sales', from: addDays(today(), -30), to: today() },
@@ -361,7 +361,7 @@ function listen(name, key, q) {
 function startApp() {
   if (S.user.isDelivery) listen('online_orders', 'orders', query(scol('online_orders'), where('assignedDeliveryBoyId', '==', S.user.id)));
   else {
-    [['items', 'items'], ['customers', 'customers'], ['suppliers', 'suppliers'], ['sales', 'sales'], ['returns', 'returns'], ['purchases', 'purchases'], ['expenses', 'expenses'], ['online_orders', 'orders'], ['users', 'users'], ['dues_payments', 'duePays'], ['supplier_payments', 'supPays'], ['cash', 'cash'], ['return_requests', 'retReqs']].forEach(([n, k]) => listen(n, k));
+    [['items', 'items'], ['customers', 'customers'], ['suppliers', 'suppliers'], ['sales', 'sales'], ['returns', 'returns'], ['purchases', 'purchases'], ['expenses', 'expenses'], ['online_orders', 'orders'], ['users', 'users'], ['dues_payments', 'duePays'], ['supplier_payments', 'supPays'], ['cash', 'cash'], ['return_requests', 'retReqs'], ['delivery_settlements', 'settles']].forEach(([n, k]) => listen(n, k));
     waStoreListen();
     dunsubs.push(onSnapshot(sdoc('meta', 'settings'), d => { S.settings = { ...DEF_SETTINGS, ...(d.data() || {}) }; try { localStorage.setItem('storeCache', JSON.stringify({ storeName: S.settings.storeName })); } catch (e) { } S.loaded.settings = true; applyBiz(); refresh(); }));
   }
@@ -1590,7 +1590,7 @@ PAGES.purchase = () => {
   if (!PE.date) PE.date = today(); const c = peCalc(), hb = 'rounded-lg bg-white/20 hover:bg-white/35 px-3 py-1';
   const html = `<div class="fs-page border-4 border-emerald-400 rounded-2xl bg-gradient-to-br from-emerald-50 via-teal-50 to-sky-50 shadow-lg p-2">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white px-3 py-1.5"><div class="flex items-center gap-2"><button class="${hb} text-sm" onclick="A.menu()">☰ Menu</button><h2 class="text-lg font-bold">📥 Purchase Entry (পারচেজ)</h2>${PE.editId ? '<span class="chip bg-red-600 text-white">✏️ Editing saved purchase</span>' : ''}</div>
-      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.supForm()">+ New Supplier</button>${can('canCreateEditStock') ? `<button class="${hb}" onclick="A.quickAdd('pur')">+ New Product</button>` : ''}<button class="${hb}" onclick="A.peRecent()">📜 Recent Purchases</button><button class="${hb} sp-btn" onclick="A.scanPosToggle()">${scanPosLbl()}</button><button class="${hb} desk-only" onclick="A.peCols()">☰ Columns</button></div></div>
+      <div class="flex flex-wrap gap-1 text-xs"><button class="${hb}" onclick="A.supForm()">+ New Supplier</button>${can('canCreateEditStock') ? `<button class="${hb}" onclick="A.quickAdd('pur')">+ New Product</button>` : ''}<button class="${hb}" onclick="A.peRecent()">📜 Recent Purchases</button><button class="${hb} sp-btn" onclick="A.scanPosToggle()">${scanPosLbl()}</button><button class="${hb}" onclick="A.peCols()">⚙ Customize Columns</button></div></div>
     <div class="fs-body flex flex-col gap-2"><div class="grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] flex-1 min-h-0 gap-2 lg:gap-0">
       <div class="flex flex-col min-h-0 bg-white rounded-xl border-2 border-emerald-300 lg:rounded-r-none lg:border-r-[5px] lg:border-r-emerald-500 relative">
         <div class="bg-gradient-to-r from-emerald-100 to-teal-100 text-emerald-800 text-center text-[11px] font-bold tracking-widest py-1 rounded-t-lg">PRODUCTS PURCHASED</div>
@@ -1603,7 +1603,7 @@ PAGES.purchase = () => {
 };
 function peRender() { const t = $('#peTbl'); if (!t) return; t.innerHTML = peTblHTML(); peLive(); }
 function peLive() {
-  const c = peCalc(); PE.lines.forEach((l, i) => { const e = $('#pt_' + i); if (e) e.textContent = money(l.qty * l.cost); });
+  const c = peCalc(); PE.lines.forEach((l, i) => { const e = $('#pt_' + i); if (e) e.textContent = money(l.qty * l.cost); const it = S.items.find(x => x.id === l.itemId), n = peNet(l, it); [['pn_pre_', money(n.pre)], ['pn_post_', money(n.post)]].forEach(([id, t]) => { const x = $('#' + id + i); if (x) x.textContent = t; }); const pf = $('#pn_prof_' + i); if (pf) pf.innerHTML = peProfitTxt(l, it); });
   [['#peBarQty', c.qty], ['#peBarMrp', money(c.mrp)], ['#peBarSale', money(c.sale)], ['#peBarTot', money(c.total)], ['#pePaySum', pePaySumHTML(c)]].forEach(([s, h]) => { const e = $(s); if (e) e.innerHTML = h; });
   const bar = $('#peBar'); if (bar) { const b = bar.querySelector('button[onclick="A.peSave()"]'); if (b) { b.disabled = !c.qty; b.style.opacity = c.qty ? '' : '.5'; } }
 }
@@ -1650,7 +1650,7 @@ A.peSave = () => run(async () => {
   const used = ['cash', 'upi', 'card'].filter(k => num(P[k]) > 0), payMode = used.length > 1 ? 'Split' : used.length ? { cash: 'Cash', upi: 'UPI', card: 'Card' }[used[0]] : 'Cash';
   const old = PE.editId ? S.purchases.find(x => x.id === PE.editId) : null; if (PE.editId && (!old || !isOwner())) throw new Error('The purchase being edited cannot be updated');
   const total = c.total, paid = c.paid, b = writeBatch(db), date = PE.date || today();
-  const lines = ls.map(l => { const it = S.items.find(i => i.id === l.itemId); return { itemId: l.itemId, name: it.name, size: l.size, vlabel: vLabel(it, l.size), qty: l.qty, cost: num(l.cost), mrp: num(l.mrp), price: num(l.price), gst: num(it.gst), hsn: it.hsn || '' }; });
+  const lines = ls.map(l => { const it = S.items.find(i => i.id === l.itemId); return { itemId: l.itemId, name: it.name, size: l.size, vlabel: vLabel(it, l.size), qty: l.qty, free: num(l.free), cost: num(l.cost), mrp: num(l.mrp), price: num(l.price), gst: num(it.gst), hsn: it.hsn || '' }; });
   b.set(old ? sdoc('purchases', old.id) : doc(scol('purchases')), { supplierId: sup.id, supplierName: sup.name, supplierGstin: sup.gstin || '', billNo: PE.billNo.trim(), lines, total, paid, payMode, payments: { cash: num(P.cash), upi: num(P.upi), card: num(P.card) }, note: PE.note.trim(), date, ts: old ? old.ts : Date.now(), by: old?.by || S.user.name, ...(old ? { editedAt: Date.now() } : {}) });
   const agg = {}; ls.forEach(l => { const k = l.itemId + '|' + l.size; agg[k] = agg[k] || { itemId: l.itemId, size: l.size, qty: 0, cost: 0, mrp: 0, price: 0 }; agg[k].qty += l.qty; if (l.cost > 0) agg[k].cost = l.cost; if (l.mrp > 0) agg[k].mrp = l.mrp; if (l.price > 0) agg[k].price = l.price; });
   const byItem = {};
@@ -1786,7 +1786,8 @@ A.userForm = (id, role) => {
   <div><label class="${LBL}">Phone Number (Login ID) *</label><input id="u_l" class="${IN}" value="${esc(u.loginId)}" ${id ? 'disabled' : ''} placeholder="e.g. rahul or 98xxxxxx"></div><div><label class="${LBL}">Phone</label><input id="u_p" class="${IN}" value="${esc(u.phone)}"></div>
   ${id ? '' : `<div><label class="${LBL}">Password * (min 6)</label><input id="u_pw" type="text" class="${IN}" value="${genPw()}"></div>`}
   <div><label class="${LBL}">Role</label><select id="u_r" class="${IN}" onchange="A.applyPreset(this.value)">${(featOn('staff') ? ROLES : ['Delivery Boy']).map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
-  <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="u_a" type="checkbox" ${u.active ? 'checked' : ''}> Active</label></div></div>
+  <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="u_a" type="checkbox" ${u.active ? 'checked' : ''}> Active</label></div>
+  <div class="col-span-2"><label class="${LBL}">🛵 Delivery fee per delivered parcel ₹ (Delivery Boy only)</label><input id="u_fee" type="number" class="${IN}" value="${num(u.perParcel)}" placeholder="e.g. 20"></div></div>
   <div id="permBox" class="mt-4 grid md:grid-cols-3 gap-4 text-sm"><div><div class="font-bold mb-1">👁 Can see</div>${permBox(VIEW_PERMS, u.permissions)}</div><div><div class="font-bold mb-1">🔒 Sensitive data</div>${permBox(SEE_PERMS, u.permissions)}</div><div><div class="font-bold mb-1">✍ Can do</div>${permBox(DO_PERMS, u.permissions)}</div></div>
   <p class="text-xs text-slate-500 mt-2">Delivery Boy role is always limited to their own assigned orders (no cost, profit, stock, supplier or expense access).</p>
   <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.userSave('${id || ''}')">Save</button></div>`, true);
@@ -1802,7 +1803,7 @@ A.userSave = id => run(async () => {
   const name = val('u_n').trim(); if (!name) throw new Error('Name required');
   if (val('u_r') !== 'Delivery Boy') { if (!featOn('staff')) throw new Error('Multi-Staff Management is not included in your plan'); if (!id && overLimit('maxStaff', S.users.filter(x => x.role !== 'Delivery Boy').length)) throw new Error(limitMsg('staff')); }
   const permissions = {}; ALL_KEYS.forEach(k => permissions[k] = chk('pm_' + k));
-  const d = { name, phone: val('u_p').trim() || val('u_l').trim(), role: val('u_r'), active: chk('u_a'), permissions };
+  const d = { name, phone: val('u_p').trim() || val('u_l').trim(), role: val('u_r'), active: chk('u_a'), permissions, perParcel: num(val('u_fee')) };
   if (id) {
     const u = S.users.find(x => x.id === id), b = writeBatch(db);
     b.update(sdoc('users', id), d); b.update(doc(db, 'login_index', u.loginId), { active: d.active }); await b.commit();
@@ -1884,7 +1885,7 @@ function renderDelivery() {
     ${o.status === 'Delivered' ? `<div class="text-sm text-emerald-700 mt-2">Collected ${money(o.collected)} (${esc(o.payMode)})</div>` : ''}${o.deliveryNote ? `<div class="text-sm text-red-600 mt-1">${esc(o.deliveryNote)}</div>` : ''}</div>`;
   $('#app').innerHTML = `<div class="min-h-screen bg-slate-100 pb-10"><header class="bg-indigo-700 text-white px-4 py-3 flex justify-between items-center sticky top-0 z-30"><div><div class="font-bold">🛵 ${esc(S.user.name)}</div><div class="text-xs opacity-80">${esc(S.settings.storeName)} • Delivery</div></div><button class="${BTN} bg-white/20" onclick="A.logout()">Logout</button></header>
   <div class="p-3 max-w-xl mx-auto space-y-3"><div class="grid grid-cols-3 gap-2 text-center"><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-xl font-bold text-sky-600">${active.length}</div><div class="text-xs text-slate-500">Pending</div></div><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-xl font-bold text-emerald-600">${dt.length}</div><div class="text-xs text-slate-500">Delivered today</div></div><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-lg font-bold text-indigo-700">${money(sum(dt.filter(o => o.payMode === 'Cash'), o => o.collected))}</div><div class="text-xs text-slate-500">Cash today</div></div></div>
-  <h3 class="font-bold pt-2">Active Orders</h3>${active.map(oc).join('') || '<div class="text-center text-slate-400 py-6">No active orders</div>'}<h3 class="font-bold pt-2">History</h3>${done.slice(0, 30).map(oc).join('') || '<div class="text-center text-slate-400">—</div>'}</div></div>`;
+  ${dScanCard()}<h3 class="font-bold pt-2">Active Orders</h3>${active.map(oc).join('') || '<div class="text-center text-slate-400 py-6">No active orders</div>'}<h3 class="font-bold pt-2">History</h3>${done.slice(0, 30).map(oc).join('') || '<div class="text-center text-slate-400">—</div>'}</div></div>`;
 }
 A.dFail = id => modal('Failed / Returned', `<label class="${LBL}">Reason</label><textarea id="df_n" rows="3" class="${IN}" placeholder="Customer not reachable, refused, wrong address..."></textarea><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BR}" onclick="A.dFailSave('${id}')">Confirm</button></div>`);
 A.dFailSave = id => run(async () => { await updateDoc(sdoc('online_orders', id), { status: 'Failed/Returned', deliveryNote: val('df_n'), updatedAt: Date.now() }); closeModal(); toast('Marked failed/returned'); });
@@ -1965,7 +1966,7 @@ A.shCheckout = () => {
   <div><label class="${LBL}">Your Name *</label><input id="co_n" class="${IN}" value="${esc(saved.n)}"></div><div><label class="${LBL}">Mobile Number *</label><input id="co_p" type="tel" class="${IN}" value="${esc(saved.p)}"></div>
   <div id="co_ab" class="space-y-3"><div><label class="${LBL}">Delivery Address *</label><textarea id="co_a" rows="2" class="${IN}">${esc(saved.a)}</textarea></div><div><label class="${LBL}">Pin Code * (6 digits)</label><input id="co_pin" inputmode="numeric" maxlength="6" class="${IN}" value="${esc(saved.pin)}" placeholder="e.g. 734001"></div></div><div><label class="${LBL}">Note (optional)</label><input id="co_nt" class="${IN}"></div>
   <div id="co_tot" class="bg-slate-50 rounded-lg p-3 text-sm"></div>${shPayBlock()}<div id="co_otpBox" class="hidden"><label class="${LBL}">Enter the OTP sent on WhatsApp to verify your mobile</label><input id="co_otp" inputmode="numeric" maxlength="6" class="${IN}"></div>
-  <button class="${BGR} w-full py-3" onclick="A.shPlace()">Place Order</button></div>`);
+  <button id="co_btn" class="${BGR} w-full py-3" onclick="A.shPlace()">Place Order</button></div>`);
   A.shTot();
 };
 const otype = () => document.querySelector('input[name=ot]:checked')?.value || 'delivery';
@@ -1977,7 +1978,7 @@ A.shPlace = () => run(async () => {
   if (type === 'delivery' && !/^\d{6}$/.test(pin)) throw new Error('Enter a valid 6-digit Pin Code');
   const { lines } = cartCalc(); if (!lines.length) throw new Error('Cart is empty');
   const pmeth = document.querySelector('input[name=pm]:checked')?.value === 'upi' && SH.st.upiId ? 'upi' : 'cod', utr = val('co_utr').trim(); let shot = '';
-  if (pmeth === 'upi') { if (utr && !/^[A-Za-z0-9]{6,30}$/.test(utr)) throw new Error('Enter a valid UTR / transaction reference (6–30 letters or digits) or leave it empty'); const sf = $('#co_shot')?.files?.[0]; if (sf) shot = await compressImage(sf, 700, 90000); }
+  if (pmeth === 'upi') { if (!/^\d{12}$/.test(utr)) throw new Error('Pay first, then enter the 12-digit UTR / transaction ID shown in your UPI app'); const sf = $('#co_shot')?.files?.[0]; if (!sf) throw new Error('Upload the payment screenshot — the order is placed only after the payment proof'); shot = await compressImage(sf, 700, 90000); }
   if (waOn('otp') && SH.wa !== false) {                              // buyer mobile verification (OTP through the public relay)
     const p10 = phone.replace(/\D/g, '').slice(-10);
     if (SH.verified !== p10) {
@@ -1989,7 +1990,7 @@ A.shPlace = () => run(async () => {
   }
   lines.forEach(l => { if (shStock(l.it, l.size) < l.qty) throw new Error(`${l.it.name} (${vLabel(l.it, l.size)}) is no longer available in that quantity`); });
   const t = shTotals(type), no = 'ON' + dkey().replace(/-/g, '').slice(2) + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', payMethod: pmeth, ...(pmeth === 'upi' ? { upiUtr: utr, payShot: shot, payVerified: false, upiVpa: String(SH.st.upiId || '') } : {}), date: today(), ts: Date.now(), storeId: SID, buyerPhone: phone.replace(/\D/g, '').slice(-10) };
+  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', payMethod: pmeth, ...(pmeth === 'upi' ? { upiUtr: utr, payShot: shot, payVerified: false, payStatus: 'awaiting', upiVpa: String(SH.st.upiId || '') } : {}), date: today(), ts: Date.now(), storeId: SID, buyerPhone: phone.replace(/\D/g, '').slice(-10) };
   const oref = await addDoc(scol('online_orders'), order); notifyOrder(order); try { const l = MYO(); l.unshift({ id: oref.id, no, ts: order.ts }); localStorage.setItem('myOrders_' + SID, JSON.stringify(l.slice(0, 30))); } catch (e) { }
   try { localStorage.setItem('shopCust', JSON.stringify({ n: name, p: phone, a: addr, pin })); } catch (e) { }
   SH.cart = []; saveCart(); shopRefresh();
@@ -2761,7 +2762,7 @@ function purchaseTable() {
   return fbar('pur', 'Supplier / bill no / product') + ftable('pur', ['Date', 'Supplier', 'Bill no', 'Total', 'Paid', 'Mode', 'Due', ''], rows);
 }
 const oldPayments = p => p.payments || { cash: p.payMode === 'Cash' ? num(p.paid) : 0, upi: p.payMode === 'UPI' ? num(p.paid) : 0, card: p.payMode === 'Card' ? num(p.paid) : 0 };
-const lineQtyMap = (lines, m = {}, sign = 1) => { lines.forEach(l => { const k = l.itemId + '|' + l.size; m[k] = num(m[k]) + sign * num(l.qty); }); return m; };
+const lineQtyMap = (lines, m = {}, sign = 1) => { lines.forEach(l => { const k = l.itemId + '|' + l.size; m[k] = num(m[k]) + sign * (num(l.qty) + num(l.free)); }); return m; };
 function applyStock(b, delta) {
   Object.entries(delta).forEach(([k, d]) => {
     const [id, size] = k.split('|'), it = S.items.find(x => x.id === id); if (!it || !d) return;
@@ -2775,7 +2776,7 @@ A.peEdit = id => {
   if (PE.lines.length && !confirm('The products now on the Purchase Entry page will be cleared. Continue?')) return;
   const pay = oldPayments(p);
   Object.assign(PE, { editId: id, supplier: p.supplierId, billNo: p.billNo || '', date: p.date, note: p.note || '', q: '', pay: { cash: num(pay.cash), upi: num(pay.upi), card: num(pay.card) },
-    lines: p.lines.map(l => ({ itemId: l.itemId, size: l.size, qty: num(l.qty), cost: num(l.cost), mrp: num(l.mrp), price: num(l.price), disc: discOf(l.mrp, l.price) })) });
+    lines: p.lines.map(l => ({ itemId: l.itemId, size: l.size, qty: num(l.qty), free: num(l.free), cost: num(l.cost), mrp: num(l.mrp), price: num(l.price), disc: discOf(l.mrp, l.price) })) });
   closeModal(); A.go('purchase');
 };
 A.peDel = id => run(async () => {
@@ -2798,6 +2799,9 @@ function cashMap() {
   S.expenses.forEach(e => { if (e.mode === 'Cash') at(e.date).exp += num(e.amount); });
   S.purchases.forEach(p => at(p.date).pur += purCashOf(p));
   S.returns.forEach(r => { if (r.mode === 'Cash') at(r.date).ret += num(r.refund); });
+  // COD cash collected by a delivery boy is NOT in the drawer until the shop settles with him: remove it from the delivery day, add what was actually received on the settlement day
+  (S.orders || []).forEach(o => { if (o.dispatchedAt && o.assignedDeliveryBoyId && o.status === 'Delivered' && o.finalized && !o.billedInPos && o.payMode === 'Cash') at(o.deliveredDate || today()).sales -= Math.min(num(o.total), num(o.collected)); });
+  (S.settles || []).forEach(x => { at(x.date).sales += num(x.received); });
   return m;
 }
 const ZERO = { sales: 0, due: 0, sup: 0, exp: 0, pur: 0, ret: 0 };
@@ -3392,8 +3396,9 @@ A.bcaNew = () => { closeModal(); A.quickAdd(BCA.ctx === 'pur' ? 'pur' : 'pos'); 
    ===================================================================== */
 const isMob = () => window.innerWidth < 768;
 const POS_DEF = { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false, netpre: false, bar: false, total: true, profit: false };
-const PE_DEF = { sno: true, img: true, item: true, bar: false, cat: true, var: true, qty: true, mrp: true, disc: true, sale: true, cost: true, total: true };
+const PE_DEF = { sno: true, img: true, item: true, bar: false, cat: true, var: true, qty: true, free: false, mrp: true, disc: true, sale: true, cost: true, netpre: false, netpost: false, total: true, profit: false };
 const PVIEW = { ...PE_DEF, order: [], fixed: 0, ...LS.get('peView', {}) };
+if (PVIEW.order.length && !PVIEW.order.includes('free')) PVIEW.order = [];   // new columns added → fresh default order once
 const HL = { pos: '', pur: '' };
 const barOf = (it, key) => vOf(it, key)?.barcode || it?.sku || '';
 const colsOrder = (V, defs) => { const keys = defs.map(d => d.k), o = (V.order || []).filter(k => keys.includes(k)); keys.forEach(k => { if (!o.includes(k)) o.push(k); }); return o; };
@@ -3432,6 +3437,9 @@ function posCardsHTML(c) {
     <div class="flex items-center gap-2 mt-2"><button class="${BG} !px-3" onclick="A.posQty(${i},-1)">−</button><input type="number" min="1" value="${l.qty}" onchange="A.posQtySet(${i},this.value)" class="border rounded w-14 text-center py-1"><button class="${BG} !px-3" onclick="A.posQty(${i},1)">+</button><span class="text-xs text-slate-500 ml-1">₹</span><input type="number" min="0" value="${num(l.price)}" oninput="A.posLine(${i},'price',this.value)" class="border rounded w-20 px-1 py-1"><span class="text-xs text-slate-500">Disc</span><input id="dv_${i}" type="number" min="0" step="any" value="${String(l.dtxt ?? '') ? pf(l.dtxt) : ''}" oninput="A.posDisc(${i})" class="border rounded w-14 px-1 py-1"><select id="du_${i}" onchange="A.posDisc(${i})" class="border rounded px-1 py-1"><option value="₹" ${String(l.dtxt ?? '').includes('%') ? '' : 'selected'}>₹</option><option value="%" ${String(l.dtxt ?? '').includes('%') ? 'selected' : ''}>%</option></select><span class="flex-1"></span><button class="text-lg" onclick="A.posEdit(${i})">✏️</button><button class="text-lg text-red-500" onclick="A.posRm(${i})">🗑</button></div></div>`).join('')}</div>`;
 }
 /* ---- Purchase columns ---- */
+/* net rate = what one piece really costs after spreading the cost over paid + free pieces; pre-tax removes the item's GST % */
+const peNet = (l, it) => { const q = num(l.qty) + num(l.free), post = q > 0 ? num(l.qty) * num(l.cost) / q : 0; return { post: r2(post), pre: r2(post / (1 + num(it && it.gst) / 100)) }; };
+const peProfitTxt = (l, it) => { const n = peNet(l, it), pf = r2((num(l.price) - n.post) * (num(l.qty) + num(l.free))); return `<span class="${pf < 0 ? 'text-red-600' : 'text-emerald-700'}">${money(pf)}</span>`; };
 const peDefs = () => {
   const inp = (i, k, v, w) => `<input id="peL_${k}_${i}" type="number" min="0" step="any" value="${v || ''}" oninput="A.peSet(${i},'${k}',this.value)" class="border rounded ${w} px-1 py-0.5">`;
   return [
@@ -3442,11 +3450,15 @@ const peDefs = () => {
     { k: 'cat', label: 'Category', td: (l, i, it) => `<td class="whitespace-nowrap"><select id="peCat_${i}" class="border rounded px-1 py-0.5 text-xs max-w-[90px]" onchange="A.peCat(${i},this.value)" ${can('canCreateEditStock') ? '' : 'disabled'}>${catOptions(l.category ?? it.category ?? '')}</select>${can('canCreateEditStock') ? ` <button class="${BG} !px-1.5 !py-0" title="New category" onclick="A.catNew('peCat_${i}')">+</button>` : ''}</td>` },
     { k: 'var', label: 'Variant', td: (l, i, it) => `<td><select class="border rounded px-1 py-0.5 text-xs" onchange="A.peSet(${i},'size',this.value)">${peKeys(it).map(k => `<option value="${k}" ${l.size === k ? 'selected' : ''}>${esc(vLabel(it, k))}</option>`).join('')}</select></td>` },
     { k: 'qty', label: 'Qty', td: (l, i) => `<td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.peQty(${i},-1)">−</button> <input type="number" min="1" value="${l.qty}" oninput="A.peSet(${i},'qty',this.value)" class="border rounded w-14 text-center py-0.5"> <button class="${BG} !px-2 !py-0" onclick="A.peQty(${i},1)">+</button></td>` },
+    { k: 'free', label: 'Free Qty', td: (l, i) => `<td>${inp(i, 'free', l.free, 'w-14')}</td>` },
     { k: 'mrp', label: 'MRP', td: (l, i) => `<td>${inp(i, 'mrp', l.mrp, 'w-16')}</td>` },
     { k: 'disc', label: 'Disc %', td: (l, i) => `<td>${inp(i, 'disc', l.disc ?? discOf(l.mrp, l.price), 'w-12')}</td>` },
-    { k: 'sale', label: 'Sale Price (Rate)', td: (l, i) => `<td>${inp(i, 'price', l.price, 'w-16')}</td>` },
+    { k: 'sale', label: 'Rate (Sale)', td: (l, i) => `<td>${inp(i, 'price', l.price, 'w-16')}</td>` },
     { k: 'cost', label: 'Purchase Price', td: (l, i) => `<td>${inp(i, 'cost', l.cost, 'w-16')}</td>` },
+    { k: 'netpre', label: 'Net Rate (Pre-Tax)', td: (l, i, it) => `<td class="whitespace-nowrap" id="pn_pre_${i}">${money(peNet(l, it).pre)}</td>` },
+    { k: 'netpost', label: 'Net Rate (Post-Tax)', td: (l, i, it) => `<td class="whitespace-nowrap" id="pn_post_${i}">${money(peNet(l, it).post)}</td>` },
     { k: 'total', label: 'Total (₹)', thc: 'text-right', td: (l, i) => `<td class="text-right font-bold whitespace-nowrap" id="pt_${i}">${money(l.qty * l.cost)}</td>` },
+    { k: 'profit', label: 'Profit', thc: 'text-right', td: (l, i, it) => `<td class="text-right whitespace-nowrap font-semibold" id="pn_prof_${i}">${peProfitTxt(l, it)}</td>` },
     { k: 'act', label: 'Actions', always: true, td: (l, i) => `<td><button class="text-red-500" title="Remove" onclick="A.peRm(${i})">🗑</button></td>` }
   ];
 };
@@ -3669,14 +3681,14 @@ function shPayBlock() {
 }
 A.shPm = () => {
   const box = $('#co_upi'); if (!box) return; const on = document.querySelector('input[name=pm]:checked')?.value === 'upi';
-  box.classList.toggle('hidden', !on); if (!on) return;
+  box.classList.toggle('hidden', !on); const cb = $('#co_btn'); if (cb) cb.textContent = on ? '✅ I have paid — Place Order' : 'Place Order'; if (!on) return;
   const st = SH.st, upi = String(st.upiId || '').trim(), nm = st.upiName || st.storeName, t = shTotals(otype()).total, keep = val('co_utr');
   const link = upi ? upiLink(upi, nm, t, 'Order at ' + st.storeName) : '';
   box.innerHTML = `<div class="text-center space-y-2"><div class="text-xs text-slate-500">Pay exactly <b class="text-base text-emerald-700">${money(t)}</b> to <b>${esc(nm)}</b></div>
     ${upi ? `<div class="inline-block bg-white border-4 border-indigo-200 rounded-xl p-2">${qrImg(link, 200) || ''}</div><div class="text-xs">UPI ID: <b>${esc(upi)}</b> <button type="button" class="${BG} !py-0.5 !px-2 ml-1" onclick="A.cpv('${esc(upi)}')">Copy UPI ID</button></div><a class="${BGR} inline-block" href="${esc(link)}">📱 Pay via UPI App</a>`
       : `<img src="${esc(st.upiQr)}" class="mx-auto max-w-[220px] rounded-lg border" alt="UPI QR"><div class="text-xs text-slate-500">Scan with any UPI app and enter ${money(t)}</div>`}</div>
-    <div><label class="${LBL}">UTR / Transaction reference (optional)</label><input id="co_utr" class="${IN}" maxlength="30" autocomplete="off" placeholder="e.g. 412345678901" value="${esc(keep)}"></div>
-    <div><label class="${LBL}">Payment screenshot (optional)</label><input id="co_shot" type="file" accept="image/*" class="${IN}"></div><div class="text-[11px] text-slate-500">The shop checks your payment before the order is delivered.</div>`;
+    <div><label class="${LBL}"><span class="text-red-600">UTR / Transaction ID * (12 digits)</span></label><input id="co_utr" inputmode="numeric" class="${IN}" maxlength="12" autocomplete="off" placeholder="e.g. 412345678901" value="${esc(keep)}"></div>
+    <div><label class="${LBL}">Payment screenshot * (required)</label><input id="co_shot" type="file" accept="image/*" class="${IN}"></div><div class="text-[11px] text-slate-500">① Pay first, ② enter the UTR + upload the screenshot, ③ then place the order. The shop verifies the payment before confirming.</div>`;
 };
 function upiPayLine(o) {
   if (o.payMethod !== 'upi' && !o.upiPaid) return '';
@@ -3687,7 +3699,7 @@ function upiPayLine(o) {
   const ver = o.payMethod === 'upi' && !o.payVerified && o.payMode !== 'Prepaid' && can('canManageOrders') ? `<button class="${BGR} !py-0.5 !px-2 ml-1" onclick="A.upiVerify('${o.id}')">✔ Verify payment</button>` : (o.payVerified ? ' <span class="chip bg-emerald-100 text-emerald-700">verified</span>' : '');
   return `<div class="text-xs mt-1 bg-emerald-50 border border-emerald-200 rounded p-1.5">${bits.join('<br>')}${shot}${ver}</div>`;
 }
-A.upiVerify = id => run(async () => { if (!can('canManageOrders')) throw new Error('No permission'); await updateDoc(sdoc('online_orders', id), { payMode: 'Prepaid', payVerified: true, payVerifiedAt: Date.now(), updatedAt: Date.now() }); toast('Payment verified — the delivery boy will collect ₹0'); });
+A.upiVerify = id => run(async () => { if (!can('canManageOrders')) throw new Error('No permission'); { const o = S.orders.find(x => x.id === id), dup = o && o.upiUtr && S.orders.find(x => x.id !== id && x.upiUtr === o.upiUtr); if (dup && !confirm('⚠ The same UTR ' + o.upiUtr + ' is already used on order ' + dup.no + '. Verify anyway?')) return; } await updateDoc(sdoc('online_orders', id), { payMode: 'Prepaid', payVerified: true, payVerifiedAt: Date.now(), updatedAt: Date.now() }); toast('Payment verified — the delivery boy will collect ₹0'); });
 
 /* ---------- 7 + 8. delivery boy: UPI QR collection, OTP on "Out for Delivery", resend, verify ---------- */
 const genOtp = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
@@ -3699,6 +3711,7 @@ const OTP_COOLDOWN = 30, OTP_MAX_RESEND = 3;
 A.ordSt = (id, st) => run(async () => {
   if (!can('canManageOrders')) throw new Error('No permission');
   const o = S.orders.find(x => x.id === id), now = Date.now(); let otp = '';
+  if (o && o.payMethod === 'upi' && !o.payVerified && ['Confirmed', 'Out for Delivery'].includes(st) && !confirm('⚠ The online payment of ' + o.no + ' is NOT verified yet.\nCheck UTR ' + (o.upiUtr || '(none)') + ' in your bank / UPI app and press "✔ Verify payment" first.\n\nContinue anyway?')) return;
   if (st === 'Out for Delivery' && o && o.type !== 'pickup') {            // the OTP is created ONLY now, never when the order is placed
     otp = genOtp(); await setDoc(sdoc('delivery_otps', id), otpDoc(o, otp, 0, now));
     const bu = S.users.find(x => x.id === o.assignedDeliveryBoyId);
@@ -3994,3 +4007,113 @@ A.ordToPos = id => run(async () => {
 { const m0 = posMetaHTML; posMetaHTML = () => m0() + (S.pos.linkedOrder ? `<span class="chip bg-sky-100 text-sky-700">🛍 Online order ${esc(S.pos.memo)}</span><button class="${BG} !py-1" title="Detach from the online order" onclick="A.posUnlink()">✕ Cancel</button>` : ''); }
 
 A.posUnlink = () => { S.pos.linkedOrder = ''; A.posClear(); };
+
+
+/* ===================== UPDATE 9 — parcel hand-over (scan), returns, cash settlement & per-parcel delivery fee ===================== */
+const pcsOf = o => sum(o.lines || [], l => l.qty);
+const cashDue = o => (o.status === 'Delivered' && o.payMode === 'Cash') ? Math.min(num(o.total), num(o.collected)) : 0;
+const boyRate = id => num(S.users.find(u => u.id === id)?.perParcel);
+const boyOrders = id => S.orders.filter(o => o.assignedDeliveryBoyId === id && o.type !== 'pickup');
+const withBoy = id => boyOrders(id).filter(o => o.dispatchedAt && ['Confirmed', 'Out for Delivery'].includes(o.status));
+const toSettle = id => boyOrders(id).filter(o => o.dispatchedAt && !o.settled && (o.status === 'Delivered' || (o.status === 'Failed/Returned' && !o.returnedBack)));
+const boyBalance = id => r2(sum(S.settles.filter(x => x.boyId === id), x => x.shortage));
+
+/* ---- delivery boy side: scan "parcel received from shop" + his own tally ---- */
+function dScanCard() {
+  const o = S.orders, mine = o.filter(x => x.dispatchedAt && !x.settled), del = mine.filter(x => x.status === 'Delivered'), ret = mine.filter(x => x.status === 'Failed/Returned'), out = mine.filter(x => ['Confirmed', 'Out for Delivery'].includes(x.status));
+  const cash = sum(del, cashDue), fee = del.length * boyRate(S.user.id);
+  return `<div class="bg-white rounded-2xl shadow p-4"><div class="flex justify-between items-center"><b>📦 Parcels (not yet settled)</b><button class="${BP} !py-2" onclick="A.dScan()">📷 Scan parcel</button></div>
+  <div class="grid grid-cols-3 gap-2 text-center mt-3 text-sm"><div class="bg-sky-50 rounded-xl p-2"><div class="text-xl font-bold text-sky-700">${out.length}</div><div class="text-xs">With me (${sum(out, pcsOf)} pcs)</div></div><div class="bg-emerald-50 rounded-xl p-2"><div class="text-xl font-bold text-emerald-700">${del.length}</div><div class="text-xs">Delivered (${sum(del, pcsOf)} pcs)</div></div><div class="bg-red-50 rounded-xl p-2"><div class="text-xl font-bold text-red-600">${ret.length}</div><div class="text-xs">To return (${sum(ret, pcsOf)} pcs)</div></div></div>
+  <div class="flex justify-between mt-3 text-sm"><span>💵 Cash to hand over to shop</span><b class="text-indigo-700">${money(cash)}</b></div><div class="flex justify-between text-sm"><span>🪙 My fee (${money(boyRate(S.user.id))} × ${del.length})</span><b class="text-emerald-700">${money(fee)}</b></div>
+  <div class="text-xs text-slate-500 mt-2">Settle with the shop: hand over the cash and any returned parcels. The shop then marks it complete.</div></div>`;
+}
+A.dScan = () => {
+  modal('📷 Scan parcel label', `<div class="space-y-2"><input id="ds_code" class="${IN} text-lg" placeholder="Scan the label barcode / QR or type the order no" oninput="A.dScanGo(this.value)" onkeydown="if(event.key==='Enter')A.dScanGo(this.value)"><button class="${BP} w-full py-3" onclick="A.camScan('fill:ds_code')">📷 Open camera</button><div id="ds_res" class="text-sm"></div></div>`);
+};
+A.dScanGo = v => {
+  v = String(v || ''); const o = S.orders.find(x => x.no && v.includes(x.no)), r = $('#ds_res'); if (!o || !r) return;
+  const live = ['Confirmed', 'Out for Delivery'].includes(o.status), c = o.customer || {}, paid = o.upiPaid || o.payMode === 'Prepaid', maps = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(c.address || '');
+  r.innerHTML = `<div class="rounded-xl border-2 ${live ? 'border-emerald-300 bg-emerald-50' : 'border-amber-300 bg-amber-50'} p-3 space-y-2"><div class="flex justify-between"><b class="text-lg">${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div>
+    <div><div class="font-semibold">${esc(c.name)}</div><div class="text-sm">📞 <a class="text-indigo-700" href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div><div class="text-sm text-slate-700">📍 ${esc(c.address)}${c.pin ? ' — PIN ' + esc(c.pin) : ''}</div>${o.note ? `<div class="text-xs italic">“${esc(o.note)}”</div>` : ''}</div>
+    <div class="divide-y bg-white rounded-lg border">${(o.lines || []).map(x => `<div class="flex items-center gap-2 p-1.5">${x.photo ? thumbImg(x.photo, 'w-10 h-10') : ''}<div class="text-sm flex-1">${esc(x.name)} (${esc(x.vlabel || sizeLabel(x.size))})</div><b>× ${x.qty}</b></div>`).join('')}</div>
+    <div class="flex justify-between text-sm"><span>${pcsOf(o)} pcs</span><span>Collect: ${paid ? '<b class="text-emerald-700">₹0 (paid online ✔)</b>' : '<b class="text-indigo-700 text-lg">' + money(o.total) + '</b>'}</span></div>
+    ${live ? `<div class="grid grid-cols-2 gap-2"><a class="${BG} text-center py-2" href="tel:${esc(c.phone)}">📞 Call</a><a class="${BG} text-center py-2" target="_blank" href="${maps}">📍 Map</a></div>
+      ${o.boyRcv ? '<div class="text-emerald-700 text-sm font-semibold">✔ Parcel received from shop</div>' : `<button class="${BP} w-full py-2" onclick="A.dRcv('${o.id}')">✔ I received this parcel</button>`}
+      ${o.status === 'Confirmed' ? `<button class="${BP} w-full py-3" onclick="A.dStart('${o.id}')">🛵 Start / Out for Delivery</button>` : `${!paid && o.payMode === 'COD' ? `<button class="${BG} w-full py-2 !bg-emerald-50 !text-emerald-700 border border-emerald-300" onclick="A.dQr('${o.id}')">📲 Collect Online Payment (QR)</button>` : ''}<div class="grid grid-cols-2 gap-2"><button class="${BGR} py-3" onclick="A.dDone('${o.id}')">🔐 OTP &amp; Deliver</button><button class="${BR} py-3" onclick="A.dFail('${o.id}')">↩ Failed / Return</button></div>`}` : `<div class="text-sm text-amber-800">This order is ${esc(o.status)}${o.settled ? ' and already settled' : ''}.</div>`}</div>`;
+};
+A.dRcv = id => run(async () => { await updateDoc(sdoc('online_orders', id), { boyRcv: true, boyRcvAt: Date.now(), updatedAt: Date.now() }); toast('Parcel marked as received'); setTimeout(() => { const e = $('#ds_code'); if (e) A.dScanGo(e.value || (S.orders.find(x => x.id === id) || {}).no); }, 400); });
+
+/* ---- shop side: Dispatch & Settlement panel on the Delivery Boys page ---- */
+function dispPanel() {
+  const bs = S.users.filter(u => u.role === 'Delivery Boy');
+  return card(`<div class="font-bold mb-1">🚚 Dispatch &amp; Settlement</div><div class="text-xs text-slate-500 mb-3">Hand parcels to a boy (scan the label) → he delivers → settle: collect cash, take back returns, pay his per-parcel fee.</div>
+  <div class="scroll-x"><table class="tbl"><thead><tr><th>Delivery boy</th><th>Fee / parcel</th><th>With boy</th><th>Delivered (unsettled)</th><th>Returned (unsettled)</th><th>Cash to receive</th><th>Fee payable</th><th>Balance owed by boy</th><th></th></tr></thead><tbody>${bs.map(u => {
+    const w = withBoy(u.id), t = toSettle(u.id), d = t.filter(o => o.status === 'Delivered'), r = t.filter(o => o.status === 'Failed/Returned'), bal = boyBalance(u.id);
+    return `<tr><td><b>${esc(u.name)}</b></td><td>${money(u.perParcel)}</td><td>${w.length} <span class="text-xs text-slate-500">(${sum(w, pcsOf)} pcs)</span></td><td>${d.length} <span class="text-xs text-slate-500">(${sum(d, pcsOf)} pcs)</span></td><td>${r.length} <span class="text-xs text-slate-500">(${sum(r, pcsOf)} pcs)</span></td><td class="font-semibold">${money(sum(d, cashDue))}</td><td>${money(d.length * num(u.perParcel))}</td><td class="${bal > 0 ? 'text-red-600 font-semibold' : ''}">${money(bal)}</td>
+    <td class="whitespace-nowrap"><button class="${BP} !py-1" onclick="A.hoOpen('${u.id}')">📦 Hand over</button> <button class="${BGR} !py-1" onclick="A.stOpen('${u.id}')">💰 Settle</button> <button class="${BG} !py-1" onclick="A.stHist('${u.id}')">🕘</button></td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="text-center py-6 text-slate-400">No delivery boys yet</td></tr>'}</tbody></table></div>`);
+}
+{ const _pd = PAGES.delivery; PAGES.delivery = () => { const r = _pd(); return { ...r, html: r.html + (can('canManageOrders') ? dispPanel() : '') }; }; }
+
+/* ---- hand-over (shop gives parcels to a boy) ---- */
+A.hoOpen = bid => {
+  if (!can('canManageOrders')) return toast('No permission', 'err');
+  const cand = S.orders.filter(o => o.type !== 'pickup' && o.status === 'Confirmed' && !o.dispatchedAt && (!o.assignedDeliveryBoyId || o.assignedDeliveryBoyId === bid) && !o.outsourced);
+  modal('📦 Hand over parcels to ' + esc(boyName(bid)), `<div class="space-y-2"><div class="flex gap-2"><input id="ho_code" class="${IN} flex-1" placeholder="Scan label barcode / QR or type order no" oninput="A.hoScan(this.value)" onkeydown="if(event.key==='Enter')A.hoScan(this.value)"><button class="${BP}" onclick="A.camScan('fill:ho_code')">📷</button></div>
+  <div class="text-xs text-slate-500">Only <b>Confirmed</b> delivery orders appear. Scan each parcel (or tick it) as you hand it over.</div>
+  <div class="max-h-72 overflow-auto divide-y border rounded-xl">${cand.map(o => `<label class="flex items-center gap-2 p-2 text-sm"><input type="checkbox" class="w-5 h-5" id="ho_c_${o.id}" onchange="A.hoSum()" data-p="${pcsOf(o)}" data-c="${o.payMode === 'Prepaid' || o.upiPaid || o.payVerified ? 0 : num(o.total)}"><div class="flex-1"><b>${esc(o.no)}</b> ${esc(o.customer?.name)}<div class="text-xs text-slate-500">${esc(o.customer?.address || '')} ${o.customer?.pin ? '• ' + esc(o.customer.pin) : ''}</div></div><div class="text-right text-xs">${pcsOf(o)} pcs<br><b>${o.payMode === 'Prepaid' || o.upiPaid || o.payVerified ? 'Prepaid' : money(o.total)}</b></div></label>`).join('') || '<div class="p-6 text-center text-slate-400">No confirmed orders waiting for dispatch</div>'}</div>
+  <div id="ho_sum" class="rounded-xl bg-indigo-50 p-3 text-sm font-semibold"></div></div>
+  <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.hoSave('${bid}')">✔ Confirm hand-over</button></div>`, true);
+  A.hoSum();
+};
+A.hoSum = () => { const cs = [...document.querySelectorAll('[id^="ho_c_"]')].filter(e => e.checked), e = $('#ho_sum'); if (e) e.textContent = `${cs.length} parcel(s) • ${cs.reduce((a, c) => a + num(c.dataset.p), 0)} pcs • Cash to be collected by boy: ${money(cs.reduce((a, c) => a + num(c.dataset.c), 0))}`; };
+A.hoScan = v => {
+  v = String(v || ''); const o = S.orders.find(x => x.no && v.includes(x.no)); if (!o) return;
+  const c = document.getElementById('ho_c_' + o.id), e = $('#ho_code'); if (e) e.value = '';
+  if (!c) return toast(o.no + ' is not available for hand-over (' + o.status + (o.dispatchedAt ? ', already dispatched' : '') + ')', 'err');
+  c.checked = true; A.hoSum(); toast('✔ ' + o.no + ' added', 'ok'); if (e) e.focus();
+};
+A.hoSave = bid => run(async () => {
+  const ids = [...document.querySelectorAll('[id^="ho_c_"]')].filter(e => e.checked).map(e => e.id.slice(5)); if (!ids.length) throw new Error('Select at least one parcel');
+  const bu = S.users.find(u => u.id === bid), b = writeBatch(db), now = Date.now();
+  ids.forEach(id => b.update(sdoc('online_orders', id), { assignedDeliveryBoyId: bid, boyName: bu?.name || '', boyPhone: bu?.phone || '', dispatchedAt: now, dispatchedBy: S.user.name || '', dispatchDate: today(), boyRcv: true, boyRcvAt: now, outsourced: false, updatedAt: now }));
+  await b.commit(); closeModal(); toast(ids.length + ' parcel(s) handed over to ' + (bu?.name || ''));
+});
+
+/* ---- settlement (shop receives cash + returns, pays the fee) ---- */
+const ST = { bid: '' };
+A.stOpen = bid => {
+  if (!can('canManageOrders')) return toast('No permission', 'err');
+  ST.bid = bid; const t = toSettle(bid), w = withBoy(bid), u = S.users.find(x => x.id === bid) || {};
+  const row = o => `<label class="flex items-center gap-2 p-2 text-sm"><input type="checkbox" class="w-5 h-5" id="st_c_${o.id}" ${o.status === 'Delivered' ? 'checked' : ''} onchange="A.stSum()" data-k="${o.status === 'Delivered' ? 'D' : 'R'}" data-p="${pcsOf(o)}" data-c="${cashDue(o)}"><div class="flex-1"><b>${esc(o.no)}</b> ${esc(o.customer?.name)}<div class="text-xs text-slate-500">${o.status === 'Delivered' ? 'Delivered ' + esc(o.deliveredDate || '') + ' • ' + esc(o.payMode) : 'Returned parcel — tick when the goods are back in the shop'}</div></div><div class="text-right text-xs">${pcsOf(o)} pcs<br><b>${o.status === 'Delivered' ? money(cashDue(o)) : '—'}</b></div></label>`;
+  modal('💰 Settle with ' + esc(u.name), `<div class="space-y-3"><div class="max-h-60 overflow-auto divide-y border rounded-xl">${t.map(row).join('') || '<div class="p-6 text-center text-slate-400">Nothing to settle</div>'}</div>
+  ${w.length ? `<div class="text-xs bg-amber-50 border border-amber-200 rounded-xl p-2">⏳ Still with the boy (not settled): ${w.map(o => esc(o.no)).join(', ')}</div>` : ''}
+  <div class="grid grid-cols-2 gap-3"><div><label class="${LBL}">Fee per parcel ₹</label><input id="st_rate" type="number" class="${IN}" value="${num(u.perParcel)}" oninput="A.stSum()"></div><div><label class="${LBL}">Fee paid by</label><select id="st_fm" class="${IN}"><option>Cash</option><option>UPI</option><option>Card</option></select></div>
+  <div><label class="${LBL}">Cash received from boy ₹</label><input id="st_recv" type="number" class="${IN}" oninput="A.stSum(1)"></div><div><label class="${LBL}">Boy's old balance</label><div class="${IN} bg-slate-50">${money(boyBalance(bid))}</div></div></div>
+  <div id="st_sum" class="rounded-xl bg-indigo-50 p-3 text-sm space-y-1"></div></div>
+  <div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BGR}" onclick="A.stSave()">✔ Complete settlement</button></div>`, true);
+  A.stSum();
+};
+function stCalc() {
+  const cs = [...document.querySelectorAll('[id^="st_c_"]')].filter(e => e.checked), d = cs.filter(e => e.dataset.k === 'D'), r = cs.filter(e => e.dataset.k === 'R');
+  const exp = d.reduce((a, c) => a + num(c.dataset.c), 0), rate = num(val('st_rate')), fee = d.length * rate;
+  return { d, r, exp, rate, fee, pcsD: d.reduce((a, c) => a + num(c.dataset.p), 0), pcsR: r.reduce((a, c) => a + num(c.dataset.p), 0) };
+}
+A.stSum = manual => {
+  const c = stCalc(), rv = $('#st_recv'); if (rv && !manual) rv.value = c.exp; const recv = num(val('st_recv')), sh = r2(c.exp - recv), e = $('#st_sum'); if (!e) return;
+  e.innerHTML = `<div class="flex justify-between"><span>Delivered</span><b>${c.d.length} parcel(s) • ${c.pcsD} pcs</b></div><div class="flex justify-between"><span>Returned back</span><b>${c.r.length} parcel(s) • ${c.pcsR} pcs</b></div><div class="flex justify-between"><span>Cash the boy should give</span><b>${money(c.exp)}</b></div><div class="flex justify-between"><span>Cash received</span><b>${money(recv)}</b></div><div class="flex justify-between ${sh > 0 ? 'text-red-600' : 'text-emerald-700'}"><span>${sh > 0 ? 'Short (boy owes)' : sh < 0 ? 'Extra (clears old balance)' : 'Balanced'}</span><b>${money(Math.abs(sh))}</b></div><div class="flex justify-between border-t pt-1"><span>Delivery fee payable (${c.d.length} × ${money(c.rate)})</span><b>${money(c.fee)}</b></div>`;
+};
+A.stSave = () => run(async () => {
+  if (!can('canManageOrders')) throw new Error('No permission'); const c = stCalc(), bid = ST.bid, u = S.users.find(x => x.id === bid) || {};
+  if (!c.d.length && !c.r.length) throw new Error('Select at least one parcel'); if (c.fee > 0 && !can('canManageExpenses')) throw new Error('You need the expense permission to pay the delivery fee');
+  const recv = num(val('st_recv')); if (recv < 0) throw new Error('Invalid cash amount'); if (!confirm(`Complete settlement?\nCash received ${money(recv)} • Fee ${money(c.fee)}`)) return;
+  const b = writeBatch(db), now = Date.now(), sref = doc(scol('delivery_settlements')), ids = [...c.d, ...c.r].map(e => e.id.slice(5)), dateK = today();
+  ids.forEach(id => { const isD = c.d.some(e => e.id === 'st_c_' + id); b.update(sdoc('online_orders', id), isD ? { settled: true, settleId: sref.id, settledAt: now, updatedAt: now } : { settled: true, returnedBack: true, settleId: sref.id, settledAt: now, updatedAt: now }); });
+  b.set(sref, { boyId: bid, boyName: u.name || '', date: dateK, ts: now, orderIds: ids, orderNos: ids.map(id => S.orders.find(o => o.id === id)?.no || ''), delivered: c.d.length, piecesDelivered: c.pcsD, returned: c.r.length, piecesReturned: c.pcsR, expected: c.exp, received: recv, shortage: r2(c.exp - recv), rate: c.rate, fee: c.fee, feeMode: val('st_fm'), by: S.user.name || '' });
+  if (c.fee > 0) b.set(doc(scol('expenses')), { title: `Delivery fee — ${u.name || ''} (${c.d.length} parcels × ${money(c.rate)})`, amount: c.fee, mode: val('st_fm'), category: 'Transport', date: dateK, ts: now, by: S.user.name || '', deliverySettle: sref.id });
+  await b.commit(); closeModal(); toast('✅ Settlement complete — cash book updated');
+});
+A.stHist = bid => {
+  const l = S.settles.filter(x => x.boyId === bid).sort((a, b) => b.ts - a.ts);
+  modal('🕘 Settlements — ' + esc(boyName(bid)), `<div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Delivered</th><th>Returned</th><th>Expected</th><th>Received</th><th>Short</th><th>Fee</th></tr></thead><tbody>${l.map(x => `<tr><td>${esc(x.date)}</td><td>${x.delivered} (${x.piecesDelivered} pcs)</td><td>${x.returned} (${x.piecesReturned} pcs)</td><td>${money(x.expected)}</td><td>${money(x.received)}</td><td class="${x.shortage > 0 ? 'text-red-600' : ''}">${money(x.shortage)}</td><td>${money(x.fee)}</td></tr>`).join('') || '<tr><td colspan="7" class="text-center py-6 text-slate-400">No settlements yet</td></tr>'}</tbody></table></div><div class="mt-2 text-sm">Balance owed by boy: <b>${money(boyBalance(bid))}</b></div>`, true);
+};
