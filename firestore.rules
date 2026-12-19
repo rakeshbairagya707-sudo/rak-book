@@ -187,6 +187,11 @@ service cloud.firestore {
         allow create: if can1(sid, 'canViewSuppliers');
         allow update, delete: if ownerLive(sid);
       }
+      match /delivery_settlements/{id} {                     // shop <-> delivery boy cash / returns / fee settlements (never visible to the boy)
+        allow read: if can2(sid, 'canViewOrders', 'canManageOrders');
+        allow create: if can1(sid, 'canManageOrders');
+        allow update, delete: if ownerLive(sid);
+      }
       match /cash/{d} {
         allow read: if member(sid);
         allow write: if can1(sid, 'canManageExpenses');
@@ -203,6 +208,7 @@ service cloud.firestore {
       // the shop (owner / staff) reads and answers them; a verified buyer can read only their own requests
       match /return_requests/{id} {
         allow read: if member(sid)
+                    || (live(sid) && isStaff(sid) && isDelivery(sid) && resource.data.get('pickupBoyId', '') == myMap().userId)   // a delivery boy sees ONLY the pickups the shop sent him
                     || (live(sid) && request.auth != null && request.auth.token.get('buyerPhone', '') != ''
                         && resource.data.get('buyerPhone', '') == request.auth.token.get('buyerPhone', ''));
         allow create: if live(sid) && onlineOn(sid)
@@ -213,7 +219,9 @@ service cloud.firestore {
                       && request.resource.data.items is string && request.resource.data.items.size() <= 600
                       && request.resource.data.note is string && request.resource.data.note.size() <= 600
                       && request.resource.data.phone is string && request.resource.data.phone.size() <= 15;
-        allow update: if can1(sid, 'canManageOrders');
+        allow update: if can1(sid, 'canManageOrders')
+                      || (live(sid) && isStaff(sid) && isDelivery(sid) && resource.data.get('pickupBoyId', '') == myMap().userId
+                          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pickupStatus', 'pickupDoneAt', 'updatedAt']));
         allow delete: if ownerLive(sid);
       }
       // ---- delivery OTP (created only when the order goes 'Out for Delivery') ----
@@ -263,7 +271,7 @@ service cloud.firestore {
                           && resource.data.assignedDeliveryBoyId == myMap().userId
                           && request.resource.data.assignedDeliveryBoyId == resource.data.assignedDeliveryBoyId
                           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'deliveryNote', 'collected', 'payMode', 'deliveredAt', 'deliveredDate', 'needsFinalize', 'updatedAt',
-                                                                                              'otpTry', 'otpSentAt', 'otpResends', 'upiPaid', 'upiUtr', 'upiPaidAt', 'boyName', 'boyPhone'])
+                                                                                              'otpTry', 'otpSentAt', 'otpResends', 'upiPaid', 'upiUtr', 'upiPaidAt', 'boyName', 'boyPhone', 'boyRcv', 'boyRcvAt', 'payStatus', 'payConfirmedBy'])
                           && (request.resource.data.status != 'Delivered'
                               || (resource.data.status == 'Out for Delivery'
                                   && exists(/databases/$(database)/documents/stores/$(sid)/delivery_otps/$(id))

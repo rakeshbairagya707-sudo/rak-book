@@ -359,7 +359,7 @@ function listen(name, key, q) {
   }, e => { console.warn(name, e.message); if (!warned) { warned = true; toast('Some data could not be loaded: ' + e.message, 'err'); } }));
 }
 function startApp() {
-  if (S.user.isDelivery) listen('online_orders', 'orders', query(scol('online_orders'), where('assignedDeliveryBoyId', '==', S.user.id)));
+  if (S.user.isDelivery) { listen('online_orders', 'orders', query(scol('online_orders'), where('assignedDeliveryBoyId', '==', S.user.id))); listen('return_requests', 'retReqs', query(scol('return_requests'), where('pickupBoyId', '==', S.user.id))); }
   else {
     [['items', 'items'], ['customers', 'customers'], ['suppliers', 'suppliers'], ['sales', 'sales'], ['returns', 'returns'], ['purchases', 'purchases'], ['expenses', 'expenses'], ['online_orders', 'orders'], ['users', 'users'], ['dues_payments', 'duePays'], ['supplier_payments', 'supPays'], ['cash', 'cash'], ['return_requests', 'retReqs'], ['delivery_settlements', 'settles']].forEach(([n, k]) => listen(n, k));
     waStoreListen();
@@ -1836,7 +1836,9 @@ PAGES.settings = () => {
     ${f('s_dc', 'Online Delivery Charge ₹', s.deliveryCharge, 'number')}${f('s_fd', 'Free Delivery above ₹ (0 = never)', s.freeDelivery, 'number')}${f('s_wa', 'WhatsApp number for orders (with country code)', s.whatsapp)}${f('s_ls', 'Low-stock alert threshold', s.lowStock, 'number')}${f('s_upi', 'UPI ID for the invoice QR (e.g. shop@upi) — leave empty for a plain amount QR', s.upiId)}
     <div class="md:col-span-2 rounded-xl border-2 border-indigo-200 bg-indigo-50 p-3"><label class="${LBL}">🏪 Business type</label><div class="font-semibold">${bizOf().icon} ${bizOf().name}</div><div class="text-xs text-slate-500">Set by your software provider — contact support to change it.</div><label class="flex items-center gap-2 text-xs mt-2"><input id="s_bizcats" type="checkbox"> Also add this business's starter categories</label></div>
     <div class="md:col-span-2 rounded-xl border-2 border-emerald-200 bg-emerald-50 p-3"><div class="font-semibold text-sm mb-1">📲 Your UPI payment (used on YOUR online store checkout &amp; by YOUR delivery boys)</div><div class="text-xs text-slate-600 mb-2">The UPI ID above is shown only to customers and delivery boys of this store. Add the name customers will see in their UPI app and, optionally, your own QR image.</div>
-      <div class="grid md:grid-cols-2 gap-3">${f('s_upin', 'Merchant / display name shown in the UPI app', s.upiName || s.storeName)}<div><label class="${LBL}">Your QR code image (optional)</label><input id="s_upiq" type="file" accept="image/*" class="${IN}" onchange="A.upiQrPick(this)"><div id="s_upiqp" class="mt-1">${upiQrPrev(s.upiQr)}</div></div></div></div>
+      <div class="grid md:grid-cols-2 gap-3">${f('s_upin', 'Merchant / display name shown in the UPI app', s.upiName || s.storeName)}<div><label class="${LBL}">Your QR code image (optional)</label><input id="s_upiq" type="file" accept="image/*" class="${IN}" onchange="A.upiQrPick(this)"><div id="s_upiqp" class="mt-1">${upiQrPrev(s.upiQr)}</div></div></div>
+      <div class="grid md:grid-cols-2 gap-3 mt-3"><div><label class="${LBL}">Fallback UPI IDs (one per line — <i>upi@bank | Name</i>)</label><textarea id="s_upifb" rows="3" class="${IN}" placeholder="second@okaxis | My Shop&#10;third@ybl">${esc(s.upiFallback)}</textarea><div class="text-[11px] text-slate-500">Customers / delivery boys can switch to these if a payment is declined.</div></div>
+      <div><label class="flex items-center gap-2 text-sm font-semibold"><input id="s_upifx" type="checkbox" ${s.upiFixedAmt ? 'checked' : ''}> Put the fixed amount inside the UPI link / QR</label><div class="text-[11px] text-slate-500">Keep OFF (recommended): many UPI apps show “Payment declined” for fixed-amount links to personal / new UPI IDs. The customer then types the amount.</div></div></div></div>
     <div class="md:col-span-2 rounded-xl border-2 border-sky-200 bg-sky-50 p-3"><div class="font-semibold text-sm mb-2">🏦 Bank details (printed on invoices &amp; sent with payment requests)</div><div class="grid md:grid-cols-2 gap-3">${f('s_bk_hold', 'Account holder name', s.bankHolder)}${f('s_bk_name', 'Bank &amp; branch', s.bankName)}${f('s_bk_acc', 'Account number', s.bankAcc)}${f('s_bk_ifsc', 'IFSC code', s.bankIfsc)}</div><label class="flex items-center gap-2 text-sm font-semibold mt-2"><input id="s_bk_show" type="checkbox" ${s.showBank ? 'checked' : ''}> Print bank details on invoices</label></div>
     <div class="md:col-span-2 rounded-xl border-2 border-amber-200 bg-amber-50 p-3"><div class="font-semibold text-sm mb-2">↩ Online-store returns</div><div class="flex flex-wrap items-center gap-4"><label class="flex items-center gap-2 text-sm font-semibold"><input id="s_ret" type="checkbox" ${s.returnsOn ? 'checked' : ''}> Allow customers to request returns (ON / OFF)</label><label class="text-sm">Return window (days after delivery) <input id="s_retd" type="number" min="1" class="border rounded w-20 px-2 py-1" value="${num(s.returnDays) || 7}"></label></div><div class="mt-2"><label class="${LBL}">Return policy shown to customers</label><textarea id="s_retp" rows="2" class="${IN}">${esc(s.returnPolicy)}</textarea></div></div>
     <div><label class="${LBL}">Default invoice format</label><select id="s_fmt" class="${IN}">${paperOpts(s.invoiceFormat)}</select></div>
@@ -1847,11 +1849,12 @@ PAGES.settings = () => {
   };
 };
 A.setSave = () => run(async () => {
-  const d = { storeName: val('s_name').trim() || 'My Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), upiName: val('s_upin').trim(), upiQr: S.upiQrDraft !== undefined ? S.upiQrDraft : (S.settings.upiQr || ''), pickup: chk('s_pk'), footer: val('s_ft'), bizType: bizKey(), bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim() };
+  const d = { storeName: val('s_name').trim() || 'My Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), upiName: val('s_upin').trim(), upiFallback: val('s_upifb').trim(), upiFixedAmt: chk('s_upifx'), upiQr: S.upiQrDraft !== undefined ? S.upiQrDraft : (S.settings.upiQr || ''), pickup: chk('s_pk'), footer: val('s_ft'), bizType: bizKey(), bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim() };
   if (d.upiId && !/^[A-Za-z0-9._\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$/.test(d.upiId)) throw new Error('Enter a valid UPI ID, e.g. shop@upi');
+  d.upiFallback.split(/[\n,;]+/).map(x => x.split('|')[0].trim()).filter(Boolean).forEach(x => { if (!/^[A-Za-z0-9._\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$/.test(x)) throw new Error('Fallback UPI ID looks wrong: ' + x); });
   if (chk('s_bizcats')) d.categories = [...new Set([...(S.settings.categories || []), ...BIZ[d.bizType].cats])];
   await setDoc(sdoc('meta', 'settings'), d, { merge: true });
-  await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp, returnsOn: d.returnsOn, returnDays: d.returnDays, returnPolicy: d.returnPolicy, bizType: d.bizType, upiId: d.upiId, upiName: d.upiName || d.storeName, upiQr: d.upiQr });
+  await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp, returnsOn: d.returnsOn, returnDays: d.returnDays, returnPolicy: d.returnPolicy, bizType: d.bizType, upiId: d.upiId, upiName: d.upiName || d.storeName, upiQr: d.upiQr, upiFallback: d.upiFallback, upiFixedAmt: d.upiFixedAmt });
   S.upiQrDraft = undefined; Object.assign(S.settings, d); applyBiz();
   toast('Settings saved & store updated');
 });
@@ -1876,7 +1879,7 @@ function renderDelivery() {
   const maps = a => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(a || '');
   const oc = o => `<div class="bg-white rounded-2xl shadow p-4"><div class="flex justify-between"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div>
     <div class="mt-2"><div class="font-semibold">${esc(o.customer?.name)}</div><div class="text-sm text-slate-600">${esc(o.customer?.address)}${o.customer?.pin ? ' — PIN ' + esc(o.customer.pin) : ''}</div></div>
-    <div class="mt-2 divide-y">${o.lines.map(x => `<div class="flex items-center gap-2 py-1">${x.photo ? thumbImg(x.photo, 'w-10 h-10') : ''}<div class="text-sm">${esc(x.name)} (${esc(x.vlabel || sizeLabel(x.size))}) × ${x.qty}</div></div>`).join('')}</div>
+    <div class="mt-2 divide-y">${o.lines.map(x => `<div class="flex items-center gap-2 py-1"><div class="text-sm">${esc(x.name)} (${esc(x.vlabel || sizeLabel(x.size))}) × ${x.qty}</div></div>`).join('')}</div>
     <div class="mt-2 text-sm">Collect: ${o.upiPaid ? `<b class="text-lg text-emerald-700">₹0 — paid online ✔</b>${o.upiUtr ? ` <span class="text-xs text-slate-500">UTR ${esc(o.upiUtr)}</span>` : ''}` : `<b class="text-lg text-indigo-700">${o.payMode === 'Prepaid' ? '₹0 (prepaid)' : money(o.total)}</b> <span class="text-slate-500">(${o.payMode === 'Prepaid' ? 'online' : 'COD'})</span>`}${o.payMethod === 'upi' && !o.payVerified && o.payMode !== 'Prepaid' ? ' <span class="chip bg-amber-100 text-amber-700">customer says UPI paid — shop verifying</span>' : ''}</div>
     ${o.note ? `<div class="text-xs italic mt-1">“${esc(o.note)}”</div>` : ''}
     <div class="grid grid-cols-2 gap-2 mt-3"><a class="${BP} text-center py-3" href="tel:${esc(o.customer?.phone)}">📞 Call</a><a class="${BG} text-center py-3" target="_blank" href="${maps(o.customer?.address)}">📍 Map</a></div>
@@ -1885,7 +1888,7 @@ function renderDelivery() {
     ${o.status === 'Delivered' ? `<div class="text-sm text-emerald-700 mt-2">Collected ${money(o.collected)} (${esc(o.payMode)})</div>` : ''}${o.deliveryNote ? `<div class="text-sm text-red-600 mt-1">${esc(o.deliveryNote)}</div>` : ''}</div>`;
   $('#app').innerHTML = `<div class="min-h-screen bg-slate-100 pb-10"><header class="bg-indigo-700 text-white px-4 py-3 flex justify-between items-center sticky top-0 z-30"><div><div class="font-bold">🛵 ${esc(S.user.name)}</div><div class="text-xs opacity-80">${esc(S.settings.storeName)} • Delivery</div></div><button class="${BTN} bg-white/20" onclick="A.logout()">Logout</button></header>
   <div class="p-3 max-w-xl mx-auto space-y-3"><div class="grid grid-cols-3 gap-2 text-center"><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-xl font-bold text-sky-600">${active.length}</div><div class="text-xs text-slate-500">Pending</div></div><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-xl font-bold text-emerald-600">${dt.length}</div><div class="text-xs text-slate-500">Delivered today</div></div><div class="bg-white rounded-xl p-3 shadow-sm"><div class="text-lg font-bold text-indigo-700">${money(sum(dt.filter(o => o.payMode === 'Cash'), o => o.collected))}</div><div class="text-xs text-slate-500">Cash today</div></div></div>
-  ${dScanCard()}<h3 class="font-bold pt-2">Active Orders</h3>${active.map(oc).join('') || '<div class="text-center text-slate-400 py-6">No active orders</div>'}<h3 class="font-bold pt-2">History</h3>${done.slice(0, 30).map(oc).join('') || '<div class="text-center text-slate-400">—</div>'}</div></div>`;
+  ${dScanCard()}${dRetCard()}<h3 class="font-bold pt-2">Active Orders</h3>${active.map(oc).join('') || '<div class="text-center text-slate-400 py-6">No active orders</div>'}<h3 class="font-bold pt-2">History</h3>${done.slice(0, 30).map(oc).join('') || '<div class="text-center text-slate-400">—</div>'}</div></div>`;
 }
 A.dFail = id => modal('Failed / Returned', `<label class="${LBL}">Reason</label><textarea id="df_n" rows="3" class="${IN}" placeholder="Customer not reachable, refused, wrong address..."></textarea><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BR}" onclick="A.dFailSave('${id}')">Confirm</button></div>`);
 A.dFailSave = id => run(async () => { await updateDoc(sdoc('online_orders', id), { status: 'Failed/Returned', deliveryNote: val('df_n'), updatedAt: Date.now() }); closeModal(); toast('Marked failed/returned'); });
@@ -1977,8 +1980,8 @@ A.shPlace = () => run(async () => {
   if (type === 'delivery' && addr.length < 8) throw new Error('Enter full delivery address');
   if (type === 'delivery' && !/^\d{6}$/.test(pin)) throw new Error('Enter a valid 6-digit Pin Code');
   const { lines } = cartCalc(); if (!lines.length) throw new Error('Cart is empty');
-  const pmeth = document.querySelector('input[name=pm]:checked')?.value === 'upi' && SH.st.upiId ? 'upi' : 'cod', utr = val('co_utr').trim(); let shot = '';
-  if (pmeth === 'upi') { if (!/^\d{12}$/.test(utr)) throw new Error('Pay first, then enter the 12-digit UTR / transaction ID shown in your UPI app'); const sf = $('#co_shot')?.files?.[0]; if (!sf) throw new Error('Upload the payment screenshot — the order is placed only after the payment proof'); shot = await compressImage(sf, 700, 90000); }
+  const pmeth = document.querySelector('input[name=pm]:checked')?.value === 'upi' && upiAccounts(SH.st).length ? 'upi' : 'cod'; let shot = '', accU = null; if (pmeth === 'upi') { const l = upiAccounts(SH.st); accU = l[(SH.upiIdx || 0) % (l.length || 1)] || {}; }
+  if (pmeth === 'upi') { const sf = $('#co_shot')?.files?.[0]; if (sf) { if (!/^image\/(jpeg|png|webp)$/i.test(sf.type)) throw new Error('Screenshot must be a JPG, PNG or WEBP image'); if (sf.size > 8 * 1024 * 1024) throw new Error('Screenshot is too large (max 8 MB)'); shot = await compressImage(sf, 700, 90000); } }
   if (waOn('otp') && SH.wa !== false) {                              // buyer mobile verification (OTP through the public relay)
     const p10 = phone.replace(/\D/g, '').slice(-10);
     if (SH.verified !== p10) {
@@ -1990,7 +1993,7 @@ A.shPlace = () => run(async () => {
   }
   lines.forEach(l => { if (shStock(l.it, l.size) < l.qty) throw new Error(`${l.it.name} (${vLabel(l.it, l.size)}) is no longer available in that quantity`); });
   const t = shTotals(type), no = 'ON' + dkey().replace(/-/g, '').slice(2) + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
-  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', payMethod: pmeth, ...(pmeth === 'upi' ? { upiUtr: utr, payShot: shot, payVerified: false, payStatus: 'awaiting', upiVpa: String(SH.st.upiId || '') } : {}), date: today(), ts: Date.now(), storeId: SID, buyerPhone: phone.replace(/\D/g, '').slice(-10) };
+  const order = { no, source: 'online', status: 'Pending', type, customer: { name, phone, address: type === 'pickup' ? 'Store pickup' : addr, pin: type === 'pickup' ? '' : pin }, note: val('co_nt').trim(), lines: lines.map(l => ({ itemId: l.id, name: l.it.name, size: l.size, vlabel: vLabel(l.it, l.size), qty: l.qty, price: priceOf(l.it, l.size), mrp: mrpOf(l.it, l.size), photo: /^https?:\/\//i.test(l.it.photo || '') ? l.it.photo : '' })), subtotal: t.sub, delivery: t.delivery, total: t.total, payMode: 'COD', payMethod: pmeth, ...(pmeth === 'upi' ? { upiUtr: utr, payShot: shot, proofUrl: shot, payVerified: false, upiIdUsed: accU.id || '', upiVpa: accU.id || '' } : {}), orderRef: no, paymentMethod: pmeth === 'upi' ? 'UPI' : 'COD', payStatus: pmeth === 'upi' ? payProvider(SH.st).initialStatus() : 'COD_PENDING', expectedAmount: t.total, date: today(), ts: Date.now(), storeId: SID, buyerPhone: phone.replace(/\D/g, '').slice(-10) };
   const oref = await addDoc(scol('online_orders'), order); notifyOrder(order); try { const l = MYO(); l.unshift({ id: oref.id, no, ts: order.ts }); localStorage.setItem('myOrders_' + SID, JSON.stringify(l.slice(0, 30))); } catch (e) { }
   try { localStorage.setItem('shopCust', JSON.stringify({ n: name, p: phone, a: addr, pin })); } catch (e) { }
   SH.cart = []; saveCart(); shopRefresh();
@@ -3030,7 +3033,29 @@ const bankText = () => { const s = S.settings || {}; return [s.bankHolder && 'A/
 const retOk = o => { const d = num(SH.st.returnDays) || 7; return !!SH.st.returnsOn && SH.retPlan !== false && o.status === 'Delivered' && Date.now() - num(o.deliveredAt || o.ts) <= d * 864e5; };
 
 /* ---------- UPI link + QR ---------- */
-const upiLink = (pa, pn, am, tn) => `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn || '')}&am=${num(am).toFixed(2)}&cu=INR&tn=${encodeURIComponent(tn || '')}`;
+/* ---- UPI: one safe intent builder for QR + "Pay via UPI App" (amount is added only when the shop switched "fixed amount" ON — fixed amounts are a common cause of "Payment declined") ---- */
+const upiSafe = t => String(t || '').replace(/[^A-Za-z0-9 .\-_]/g, '').trim().slice(0, 40);
+const upiIntent = ({ pa, pn, am, tn, fixed }) => { const q = ['pa=' + encodeURIComponent(pa), 'pn=' + encodeURIComponent(upiSafe(pn) || 'Store'), 'cu=INR']; if (fixed === true && num(am) > 0) q.push('am=' + num(am).toFixed(2)); if (tn) q.push('tn=' + encodeURIComponent(upiSafe(tn))); return 'upi://pay?' + q.join('&'); };
+const upiLink = (pa, pn, am, tn, fixed) => upiIntent({ pa, pn, am, tn, fixed: fixed === undefined ? !!(S.settings && S.settings.upiFixedAmt) : fixed === true });
+/* primary UPI + fallback list ("upi@bank | Name" per line) from the shop's settings */
+const upiAccounts = st => {
+  st = st || {}; const out = [], pri = String(st.upiId || '').trim(), nm = st.upiName || st.storeName || '';
+  if (pri) out.push({ id: pri, name: nm, qr: st.upiQr || '' }); else if (st.upiQr) out.push({ id: '', name: nm, qr: st.upiQr });
+  String(st.upiFallback || '').split(/[\n,;]+/).forEach(x => { const [id, n] = x.split('|').map(y => y.trim()); if (id && /@/.test(id) && !out.some(o => o.id === id)) out.push({ id, name: n || nm, qr: '' }); });
+  return out;
+};
+/* Payment-gateway adapter: add Razorpay / Cashfree / PhonePe PG later with A.registerPaymentProvider({...}) and set `payProvider` in the shop settings — the checkout form does not change */
+const PaymentProviders = {
+  manualUpi: {
+    id: 'manualUpi', label: 'UPI (QR / app)',
+    enabled: st => upiAccounts(st).length > 0,
+    intent: (st, acc, amount, note) => acc && acc.id ? upiIntent({ pa: acc.id, pn: acc.name, am: amount, tn: note, fixed: st.upiFixedAmt === true }) : '',
+    initialStatus: () => 'PENDING_PAYMENT_CONFIRMATION',      // the shop (or the delivery boy) confirms it; a real gateway would confirm through its webhook instead
+    onWebhook: null
+  }
+};
+const payProvider = st => PaymentProviders[(st || {}).payProvider] || PaymentProviders.manualUpi;
+A.registerPaymentProvider = pr => { if (pr && pr.id) PaymentProviders[pr.id] = pr; };
 function qrImg(text, px = 250) {
   try { if (typeof qrcode === 'undefined') return ''; const q = qrcode(0, 'M'); q.addData(text); q.make(); return `<img alt="QR" style="width:${px}px;height:${px}px;max-width:100%;image-rendering:pixelated;margin:0 auto;display:block" src="${q.createDataURL(8, 16)}">`; } catch (e) { console.error(e); return ''; }
 }
@@ -3238,7 +3263,7 @@ PAGES.retreq = () => {
   const l = [...S.retReqs].sort((a, b) => num(b.ts) - num(a.ts)), on = !!S.settings.returnsOn;
   const rows = l.map(r => { const o = S.orders.find(o => String(o.no).toLowerCase() === String(r.orderNo).toLowerCase() && String(o.buyerPhone || '').slice(-10) === String(r.phone).slice(-10));
     return `<tr><td class="whitespace-nowrap">${fdt(r.ts)}</td><td><b>${esc(r.orderNo)}</b>${o ? `<div class="text-xs text-emerald-600">✔ order found • ${money(o.total)} • ${esc(o.status)}</div>` : '<div class="text-xs text-red-500">order not matched — check</div>'}</td><td>${esc(r.name)}<div class="text-xs text-slate-500">${esc(r.phone)}</div></td><td class="text-sm">${esc(r.items)}<div class="text-xs text-slate-500">${esc(r.reason)}${r.note ? ' — ' + esc(r.note) : ''}</div></td><td><span class="chip ${RR_COL[r.status] || 'bg-slate-100'}">${esc(r.status)}</span>${r.staffNote ? `<div class="text-xs text-slate-500">${esc(r.staffNote)}</div>` : ''}</td>
-    <td class="whitespace-nowrap">${can('canManageOrders') ? `${r.status === 'Requested' ? `<button class="${BGR} !py-1" onclick="A.retReqSet('${r.id}','Approved')">Approve</button> <button class="${BR} !py-1" onclick="A.retReqSet('${r.id}','Rejected')">Reject</button> ` : ''}${r.status === 'Approved' ? `<button class="${BG} !py-1" onclick="A.retReqSet('${r.id}','Refunded')">Mark refunded</button> ` : ''}` : ''}<button class="${BG} !py-1" onclick="A.retReqWa('${r.id}')">💬</button>${isOwner() ? ` <button class="${BR} !py-1" onclick="A.retReqDel('${r.id}')">🗑</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="6" class="text-center py-8 text-slate-400">No return requests yet</td></tr>';
+    <td class="whitespace-nowrap">${can('canManageOrders') ? `${r.status === 'Requested' ? `<button class="${BGR} !py-1" onclick="A.retReqSet('${r.id}','Approved')">Approve</button> <button class="${BR} !py-1" onclick="A.retReqSet('${r.id}','Rejected')">Reject</button> ` : ''}${r.status === 'Approved' ? `<button class="${BG} !py-1" onclick="A.retReqSet('${r.id}','Refunded')">Mark refunded</button> <button class="${BP} !py-1" onclick="A.rpOpen('${r.id}')">🛵 ${r.pickupBoyId ? 'Re-send' : 'Send'} pickup to delivery boy</button> ` : ''}${r.pickupBoyId ? `<div class="text-xs text-sky-700">🛵 ${esc(r.pickupBoyName)} • ${esc(r.pickupStatus || '')}</div>` : ''}` : ''}<button class="${BG} !py-1" onclick="A.retReqWa('${r.id}')">💬</button>${isOwner() ? ` <button class="${BR} !py-1" onclick="A.retReqDel('${r.id}')">🗑</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="6" class="text-center py-8 text-slate-400">No return requests yet</td></tr>';
   return { html: title('↩ Online Returns', isOwner() ? `<button class="${on ? BGR : BR}" onclick="A.retToggle()">${on ? '✅ Returns: ON' : '⛔ Returns: OFF'} — tap to switch</button>` : `<span class="chip ${on ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}">Returns ${on ? 'ON' : 'OFF'}</span>`) +
     card(`<p class="text-xs text-slate-500 mb-3">Customers send a request from the online store (↩ Return button). After you approve, take the product back, then use the Sales Return screen in POS to refund / restock. Return window: ${num(S.settings.returnDays) || 7} days (change in Store Settings).</p><div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Order</th><th>Customer</th><th>Return</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`) };
 };
@@ -3681,25 +3706,32 @@ function shPayBlock() {
 }
 A.shPm = () => {
   const box = $('#co_upi'); if (!box) return; const on = document.querySelector('input[name=pm]:checked')?.value === 'upi';
-  box.classList.toggle('hidden', !on); const cb = $('#co_btn'); if (cb) cb.textContent = on ? '✅ I have paid — Place Order' : 'Place Order'; if (!on) return;
-  const st = SH.st, upi = String(st.upiId || '').trim(), nm = st.upiName || st.storeName, t = shTotals(otype()).total, keep = val('co_utr');
-  const link = upi ? upiLink(upi, nm, t, 'Order at ' + st.storeName) : '';
-  box.innerHTML = `<div class="text-center space-y-2"><div class="text-xs text-slate-500">Pay exactly <b class="text-base text-emerald-700">${money(t)}</b> to <b>${esc(nm)}</b></div>
-    ${upi ? `<div class="inline-block bg-white border-4 border-indigo-200 rounded-xl p-2">${qrImg(link, 200) || ''}</div><div class="text-xs">UPI ID: <b>${esc(upi)}</b> <button type="button" class="${BG} !py-0.5 !px-2 ml-1" onclick="A.cpv('${esc(upi)}')">Copy UPI ID</button></div><a class="${BGR} inline-block" href="${esc(link)}">📱 Pay via UPI App</a>`
-      : `<img src="${esc(st.upiQr)}" class="mx-auto max-w-[220px] rounded-lg border" alt="UPI QR"><div class="text-xs text-slate-500">Scan with any UPI app and enter ${money(t)}</div>`}</div>
-    <div><label class="${LBL}"><span class="text-red-600">UTR / Transaction ID * (12 digits)</span></label><input id="co_utr" inputmode="numeric" class="${IN}" maxlength="12" autocomplete="off" placeholder="e.g. 412345678901" value="${esc(keep)}"></div>
-    <div><label class="${LBL}">Payment screenshot * (required)</label><input id="co_shot" type="file" accept="image/*" class="${IN}"></div><div class="text-[11px] text-slate-500">① Pay first, ② enter the UTR + upload the screenshot, ③ then place the order. The shop verifies the payment before confirming.</div>`;
+  box.classList.toggle('hidden', !on); const cb = $('#co_btn'); if (cb) cb.textContent = on ? '✅ Place Order (UPI payment)' : 'Place Order'; if (!on) return;
+  const st = SH.st, list = upiAccounts(st), n = list.length || 1, acc = list[(SH.upiIdx || 0) % n] || {}, nm = acc.name || st.storeName, t = shTotals(otype()).total, pv = payProvider(st);
+  const link = pv.intent(st, acc, t, 'Order at ' + (st.storeName || 'store')), fixed = st.upiFixedAmt === true;
+  box.innerHTML = `<div class="text-center space-y-2"><div class="text-xs text-slate-500">Pay <b class="text-base text-emerald-700">${money(t)}</b> to <b>${esc(nm)}</b>${fixed ? '' : ' <span class="text-amber-700">(enter this amount in your UPI app)</span>'}</div>
+    ${acc.id ? `<div class="inline-block bg-white border-4 border-indigo-200 rounded-xl p-2">${qrImg(link, 200) || ''}</div><div class="text-xs">UPI ID: <b>${esc(acc.id)}</b> <button type="button" class="${BG} !py-0.5 !px-2 ml-1" onclick="A.cpv('${esc(acc.id)}')">Copy UPI ID</button></div><a class="${BGR} inline-block" href="${esc(link)}">📱 Pay via UPI App</a>`
+      : acc.qr ? `<img src="${esc(acc.qr)}" class="mx-auto max-w-[220px] rounded-lg border" alt="UPI QR"><div class="text-xs text-slate-500">Scan with any UPI app and enter ${money(t)}</div>` : '<div class="text-xs text-red-600">UPI is not set up — choose Pay on delivery</div>'}</div>
+    <div class="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs space-y-1.5"><div class="font-semibold text-amber-800">⚠ Payment declined / not going through?</div><div class="flex flex-wrap gap-1.5">${list.length > 1 ? `<button type="button" class="${BG} !py-1" onclick="A.shUpiNext()">🔁 Try another UPI (${(SH.upiIdx || 0) % n + 1}/${n})</button>` : ''}<button type="button" class="${BG} !py-1" onclick="A.shUpiCod()">💵 Pay on delivery / pickup instead</button></div></div>
+    <div><label class="${LBL}">Payment screenshot (optional — helps the shop confirm faster)</label><input id="co_shot" type="file" accept="image/jpeg,image/png,image/webp" class="${IN}"></div><div class="text-[11px] text-slate-500">Your order is saved as “payment pending confirmation” — the shop confirms the payment. No transaction ID needed.</div>`;
 };
+A.shUpiNext = () => { SH.upiIdx = (SH.upiIdx || 0) + 1; A.shPm(); };
+A.shUpiCod = () => { const r = document.querySelector('input[name=pm][value=cod]'); if (r) r.checked = true; A.shPm(); toast('Switched to Pay on delivery / pickup', 'info'); };
 function upiPayLine(o) {
   if (o.payMethod !== 'upi' && !o.upiPaid) return '';
   const bits = [];
-  if (o.payMethod === 'upi') bits.push(`📲 Customer chose <b>UPI</b>${o.upiUtr ? ' • UTR <b>' + esc(o.upiUtr) + '</b>' : ' • no UTR given'}`);
+  if (o.payMethod === 'upi') bits.push(`📲 Customer chose <b>UPI</b>${o.upiIdUsed ? ' • to <b>' + esc(o.upiIdUsed) + '</b>' : ''} • <span class="chip bg-amber-100 text-amber-700">${esc(o.payStatus || 'PENDING_PAYMENT_CONFIRMATION')}</span>${o.upiUtr ? ' • UTR ' + esc(o.upiUtr) : ''}`);
   if (o.upiPaid) bits.push(`✅ Delivery boy collected it online${o.payMethod !== 'upi' && o.upiUtr ? ' • UTR <b>' + esc(o.upiUtr) + '</b>' : ''}`);
-  const shot = o.payShot ? `<img src="${esc(o.payShot)}" data-zoom="1" title="Click to zoom" class="w-10 h-10 rounded object-cover inline-block ml-1 cursor-zoom-in align-middle">` : '';
-  const ver = o.payMethod === 'upi' && !o.payVerified && o.payMode !== 'Prepaid' && can('canManageOrders') ? `<button class="${BGR} !py-0.5 !px-2 ml-1" onclick="A.upiVerify('${o.id}')">✔ Verify payment</button>` : (o.payVerified ? ' <span class="chip bg-emerald-100 text-emerald-700">verified</span>' : '');
+  const shot = (o.proofUrl || o.payShot) ? `<img src="${esc(o.proofUrl || o.payShot)}" data-zoom="1" title="Click to zoom" class="w-10 h-10 rounded object-cover inline-block ml-1 cursor-zoom-in align-middle">` : '';
+  const ver = o.payMethod === 'upi' && !o.payVerified && o.payMode !== 'Prepaid' && can('canManageOrders') ? `<button class="${BGR} !py-0.5 !px-2 ml-1" onclick="A.upiVerify('${o.id}')">✔ Mark as Paid</button><button class="${BR} !py-0.5 !px-2 ml-1" onclick="A.upiReject('${o.id}')">✖ Reject / Retry</button>` : (o.payVerified ? ' <span class="chip bg-emerald-100 text-emerald-700">verified</span>' : '');
   return `<div class="text-xs mt-1 bg-emerald-50 border border-emerald-200 rounded p-1.5">${bits.join('<br>')}${shot}${ver}</div>`;
 }
-A.upiVerify = id => run(async () => { if (!can('canManageOrders')) throw new Error('No permission'); { const o = S.orders.find(x => x.id === id), dup = o && o.upiUtr && S.orders.find(x => x.id !== id && x.upiUtr === o.upiUtr); if (dup && !confirm('⚠ The same UTR ' + o.upiUtr + ' is already used on order ' + dup.no + '. Verify anyway?')) return; } await updateDoc(sdoc('online_orders', id), { payMode: 'Prepaid', payVerified: true, payVerifiedAt: Date.now(), updatedAt: Date.now() }); toast('Payment verified — the delivery boy will collect ₹0'); });
+A.upiVerify = id => run(async () => { if (!can('canManageOrders')) throw new Error('No permission'); await updateDoc(sdoc('online_orders', id), { payMode: 'Prepaid', payVerified: true, payStatus: 'PAID', payVerifiedAt: Date.now(), updatedAt: Date.now() }); toast('Marked as paid — the delivery boy will collect ₹0'); });
+A.upiReject = id => run(async () => {
+  if (!can('canManageOrders')) throw new Error('No permission'); const o = S.orders.find(x => x.id === id); if (!o) return; const note = prompt('Reason for the customer (optional):', 'Payment not received') ; if (note === null) return;
+  await updateDoc(sdoc('online_orders', id), { payMethod: 'cod', payMode: 'COD', payVerified: false, payStatus: 'PAYMENT_REJECTED', payRejectNote: note, paymentMethod: 'COD', updatedAt: Date.now() });
+  toast('Payment rejected — order switched to Pay on delivery'); window.open(wa(o.customer?.phone, `Hello ${o.customer?.name || ''}, we could not confirm the online payment for order ${o.no} (${S.settings.storeName}).${note ? ' ' + note + '.' : ''} Your order is switched to *Pay on delivery*, or you can pay again on our UPI and tell us.`), '_blank');
+});
 
 /* ---------- 7 + 8. delivery boy: UPI QR collection, OTP on "Out for Delivery", resend, verify ---------- */
 const genOtp = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
@@ -3711,7 +3743,7 @@ const OTP_COOLDOWN = 30, OTP_MAX_RESEND = 3;
 A.ordSt = (id, st) => run(async () => {
   if (!can('canManageOrders')) throw new Error('No permission');
   const o = S.orders.find(x => x.id === id), now = Date.now(); let otp = '';
-  if (o && o.payMethod === 'upi' && !o.payVerified && ['Confirmed', 'Out for Delivery'].includes(st) && !confirm('⚠ The online payment of ' + o.no + ' is NOT verified yet.\nCheck UTR ' + (o.upiUtr || '(none)') + ' in your bank / UPI app and press "✔ Verify payment" first.\n\nContinue anyway?')) return;
+  if (o && o.payMethod === 'upi' && !o.payVerified && ['Confirmed', 'Out for Delivery'].includes(st) && !confirm('⚠ The online payment of ' + o.no + ' is NOT confirmed yet.\nCheck your bank / UPI app and press "✔ Mark as Paid" first.\n\nContinue anyway?')) return;
   if (st === 'Out for Delivery' && o && o.type !== 'pickup') {            // the OTP is created ONLY now, never when the order is placed
     otp = genOtp(); await setDoc(sdoc('delivery_otps', id), otpDoc(o, otp, 0, now));
     const bu = S.users.find(x => x.id === o.assignedDeliveryBoyId);
@@ -3782,19 +3814,23 @@ A.dDoneSave = async id => {
 };
 /* UPI QR for cash-on-delivery orders: ONLY this store's UPI ID + the exact order amount */
 async function dStoreUpi() { if (WS.upiSid !== SID) { const d = await getDoc(sdoc('store_public', 'settings')); WS.upi = d.exists() ? d.data() : {}; WS.upiSid = SID; } return WS.upi; }
+const DQ = { i: 0 };
+A.dQrNext = id => { DQ.i++; A.dQr(id); };
 A.dQr = id => run(async () => {
-  const o = S.orders.find(x => x.id === id); if (!o) return; const u = await dStoreUpi(), upi = String(u.upiId || '').trim();
-  if (!upi && !u.upiQr) throw new Error('This store has not added a UPI ID yet — collect cash or ask the shop');
-  const amt = num(o.total), nm = u.upiName || u.storeName || S.settings.storeName, link = upi ? upiLink(upi, nm, amt, 'Order ' + o.no) : '';
+  const o = S.orders.find(x => x.id === id); if (!o) return; const u = await dStoreUpi(), list = upiAccounts(u);
+  if (!list.length) throw new Error('This store has not added a UPI ID yet — collect cash or ask the shop');
+  const n = list.length, acc = list[DQ.i % n], amt = num(o.total), link = acc.id ? payProvider(u).intent(u, acc, amt, 'Order ' + o.no) : '', fixed = u.upiFixedAmt === true;
   modal('📲 Collect online payment — ' + esc(o.no), `<div class="text-center space-y-2"><div class="text-4xl font-extrabold text-emerald-700">${money(amt)}</div>
-    ${upi ? `<div class="bg-white border-4 border-indigo-200 rounded-2xl p-3 inline-block">${qrImg(link, 240) || '<div class="p-6 text-red-600">QR library not loaded</div>'}</div><div class="text-xs text-slate-500">Pay to: <b>${esc(upi)}</b> • ${esc(nm)}</div>` : `<img src="${esc(u.upiQr)}" class="mx-auto max-w-[240px] rounded-lg border" alt="QR"><div class="text-xs text-amber-700">This QR has no fixed amount — customer must enter ${money(amt)}</div>`}
-    <div class="text-left border rounded-xl p-3 space-y-2 mt-2"><label class="flex items-center gap-2 font-semibold text-sm"><input id="dq_paid" type="checkbox" class="w-5 h-5"> Mark as Paid (Online)</label><div><label class="${LBL}">UTR / Transaction ID (optional)</label><input id="dq_utr" class="${IN}" maxlength="30" autocomplete="off"></div></div>
+    ${acc.id ? `<div class="bg-white border-4 border-indigo-200 rounded-2xl p-3 inline-block">${qrImg(link, 240) || '<div class="p-6 text-red-600">QR library not loaded</div>'}</div><div class="text-xs text-slate-500">Pay to: <b>${esc(acc.id)}</b> • ${esc(acc.name)}</div>` : `<img src="${esc(acc.qr)}" class="mx-auto max-w-[240px] rounded-lg border" alt="QR">`}
+    ${fixed && acc.id ? '' : `<div class="text-xs text-amber-700">Customer enters ${money(amt)} in the UPI app</div>`}
+    ${n > 1 ? `<button class="${BG} !py-1" onclick="A.dQrNext('${id}')">🔁 Payment declined? Try another UPI (${DQ.i % n + 1}/${n})</button>` : ''}
+    <div class="text-left border rounded-xl p-3 space-y-2 mt-2"><label class="flex items-center gap-2 font-semibold text-sm"><input id="dq_paid" type="checkbox" class="w-5 h-5"> ✔ Customer's payment succeeded — Mark as Paid (Online)</label><div class="text-[11px] text-slate-500">Confirm only after the customer shows the success screen. The shop sees the update instantly.</div></div>
     <div class="flex justify-end gap-2"><button class="${BG}" onclick="A.closeModal()">Close</button><button class="${BGR}" onclick="A.dQrSave('${id}')">Save</button></div></div>`);
 });
 A.dQrSave = id => run(async () => {
   if (!chk('dq_paid')) return closeModal();
-  const o = S.orders.find(x => x.id === id), utr = val('dq_utr').trim(); if (utr && !/^[A-Za-z0-9]{6,30}$/.test(utr)) throw new Error('UTR must be 6–30 letters / digits');
-  await updateDoc(sdoc('online_orders', id), { upiPaid: true, upiUtr: utr, upiPaidAt: Date.now(), payMode: 'UPI', collected: num(o.total), updatedAt: Date.now() });
+  const o = S.orders.find(x => x.id === id);
+  await updateDoc(sdoc('online_orders', id), { upiPaid: true, upiPaidAt: Date.now(), payMode: 'UPI', payStatus: 'PAID', payConfirmedBy: 'delivery', collected: num(o.total), updatedAt: Date.now() });
   closeModal(); toast('Marked as paid online — now verify the OTP to finish');
 });
 
@@ -4035,7 +4071,7 @@ A.dScanGo = v => {
   const live = ['Confirmed', 'Out for Delivery'].includes(o.status), c = o.customer || {}, paid = o.upiPaid || o.payMode === 'Prepaid', maps = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(c.address || '');
   r.innerHTML = `<div class="rounded-xl border-2 ${live ? 'border-emerald-300 bg-emerald-50' : 'border-amber-300 bg-amber-50'} p-3 space-y-2"><div class="flex justify-between"><b class="text-lg">${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div>
     <div><div class="font-semibold">${esc(c.name)}</div><div class="text-sm">📞 <a class="text-indigo-700" href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div><div class="text-sm text-slate-700">📍 ${esc(c.address)}${c.pin ? ' — PIN ' + esc(c.pin) : ''}</div>${o.note ? `<div class="text-xs italic">“${esc(o.note)}”</div>` : ''}</div>
-    <div class="divide-y bg-white rounded-lg border">${(o.lines || []).map(x => `<div class="flex items-center gap-2 p-1.5">${x.photo ? thumbImg(x.photo, 'w-10 h-10') : ''}<div class="text-sm flex-1">${esc(x.name)} (${esc(x.vlabel || sizeLabel(x.size))})</div><b>× ${x.qty}</b></div>`).join('')}</div>
+    <div class="divide-y bg-white rounded-lg border">${(o.lines || []).map(x => `<div class="flex items-center gap-2 p-1.5"><div class="text-sm flex-1">${esc(x.name)} (${esc(x.vlabel || sizeLabel(x.size))})</div><b>× ${x.qty}</b></div>`).join('')}</div>
     <div class="flex justify-between text-sm"><span>${pcsOf(o)} pcs</span><span>Collect: ${paid ? '<b class="text-emerald-700">₹0 (paid online ✔)</b>' : '<b class="text-indigo-700 text-lg">' + money(o.total) + '</b>'}</span></div>
     ${live ? `<div class="grid grid-cols-2 gap-2"><a class="${BG} text-center py-2" href="tel:${esc(c.phone)}">📞 Call</a><a class="${BG} text-center py-2" target="_blank" href="${maps}">📍 Map</a></div>
       ${o.boyRcv ? '<div class="text-emerald-700 text-sm font-semibold">✔ Parcel received from shop</div>' : `<button class="${BP} w-full py-2" onclick="A.dRcv('${o.id}')">✔ I received this parcel</button>`}
@@ -4117,3 +4153,28 @@ A.stHist = bid => {
   const l = S.settles.filter(x => x.boyId === bid).sort((a, b) => b.ts - a.ts);
   modal('🕘 Settlements — ' + esc(boyName(bid)), `<div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Delivered</th><th>Returned</th><th>Expected</th><th>Received</th><th>Short</th><th>Fee</th></tr></thead><tbody>${l.map(x => `<tr><td>${esc(x.date)}</td><td>${x.delivered} (${x.piecesDelivered} pcs)</td><td>${x.returned} (${x.piecesReturned} pcs)</td><td>${money(x.expected)}</td><td>${money(x.received)}</td><td class="${x.shortage > 0 ? 'text-red-600' : ''}">${money(x.shortage)}</td><td>${money(x.fee)}</td></tr>`).join('') || '<tr><td colspan="7" class="text-center py-6 text-slate-400">No settlements yet</td></tr>'}</tbody></table></div><div class="mt-2 text-sm">Balance owed by boy: <b>${money(boyBalance(bid))}</b></div>`, true);
 };
+
+
+/* ---- return pickup: product photos + order details are shown to a delivery boy ONLY when the shop sends him a return pickup ---- */
+const rpPhoto = x => { const p = lineImg(x) || ''; return /^https?:\/\//i.test(p) || (/^data:image\//.test(p) && p.length < 60000) ? p : ''; };
+A.rpOpen = id => {
+  if (!can('canManageOrders')) return toast('No permission', 'err');
+  const r = S.retReqs.find(x => x.id === id); if (!r) return;
+  modal('🛵 Send return pickup — ' + esc(r.orderNo), `<div class="space-y-3"><div class="text-sm text-slate-600">The delivery boy will see the customer's details, address and the <b>product photos</b> of this order — only for this pickup.</div><div><label class="${LBL}">Delivery boy</label><select id="rp_b" class="${IN}">${boys().map(b => `<option value="${b.id}" ${b.id === r.pickupBoyId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.rpSend('${id}')">Send to delivery boy</button></div>`);
+};
+A.rpSend = id => run(async () => {
+  const r = S.retReqs.find(x => x.id === id), bid = val('rp_b'), bu = S.users.find(u => u.id === bid); if (!r || !bu) throw new Error('Select a delivery boy');
+  const o = S.orders.find(x => String(x.no).toLowerCase() === String(r.orderNo).toLowerCase()), c = o?.customer || { name: r.name, phone: r.phone, address: '', pin: '' };
+  const lines = (o?.lines || []).slice(0, 8).map(l => ({ name: l.name, vlabel: l.vlabel || '', qty: l.qty, photo: rpPhoto(l) }));
+  await updateDoc(sdoc('return_requests', id), { pickupBoyId: bid, pickupBoyName: bu.name, pickupStatus: 'Assigned', pickupSentAt: Date.now(), pickup: { orderNo: r.orderNo, customer: { name: c.name || '', phone: c.phone || '', address: c.address || '', pin: c.pin || '' }, lines, items: r.items || '', reason: r.reason || '' }, updatedAt: Date.now() });
+  closeModal(); toast('Pickup sent to ' + bu.name);
+});
+function dRetCard() {
+  const l = (S.retReqs || []).filter(r => r.pickupBoyId === S.user.id && r.pickupStatus === 'Assigned'); if (!l.length) return '';
+  return `<div class="bg-white rounded-2xl shadow p-4 border-2 border-red-200"><b>↩ Return pickups (${l.length})</b>${l.map(r => { const p = r.pickup || {}, c = p.customer || {}; return `<div class="mt-3 border rounded-xl p-3 space-y-2"><div class="flex justify-between"><b>${esc(p.orderNo)}</b><span class="chip bg-red-100 text-red-700">Return</span></div>
+    <div class="font-semibold">${esc(c.name)}</div><div class="text-sm">📞 <a class="text-indigo-700" href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div><div class="text-sm text-slate-700">📍 ${esc(c.address)}${c.pin ? ' — PIN ' + esc(c.pin) : ''}</div>
+    <div class="divide-y bg-slate-50 rounded-lg border">${(p.lines || []).map(x => `<div class="flex items-center gap-2 p-1.5">${x.photo ? `<img src="${esc(x.photo)}" data-zoom="1" class="w-14 h-14 rounded object-cover cursor-zoom-in">` : ''}<div class="text-sm flex-1">${esc(x.name)} ${x.vlabel ? '(' + esc(x.vlabel) + ')' : ''}</div><b>× ${x.qty}</b></div>`).join('') || `<div class="p-2 text-sm">${esc(p.items)}</div>`}</div>
+    ${p.items ? `<div class="text-xs text-slate-600">Return: ${esc(p.items)} — ${esc(p.reason)}</div>` : ''}
+    <div class="grid grid-cols-2 gap-2"><a class="${BG} text-center py-2" target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address || '')}">📍 Map</a><button class="${BGR} py-2" onclick="A.rpDone('${r.id}','Picked up')">✔ Picked up</button></div><button class="${BR} w-full py-2" onclick="A.rpDone('${r.id}','Not available')">Customer not available</button></div>`; }).join('')}</div>`;
+}
+A.rpDone = (id, st) => run(async () => { await updateDoc(sdoc('return_requests', id), { pickupStatus: st, pickupDoneAt: Date.now(), updatedAt: Date.now() }); toast('Marked: ' + st); });
