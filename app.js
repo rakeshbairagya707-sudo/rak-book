@@ -1010,7 +1010,7 @@ A.posBD = v => { S.pos.billDisc = Math.max(0, num(v)); posLive(); };
 A.posQD = (v, t) => { S.pos.billDisc = num(v); S.pos.discType = t; posRender(); };
 A.posNum = (k, v) => { S.pos[k] = Math.max(0, num(v)); posLive(); };
 A.posGiven = n => { S.pos.tendered = n === 'exact' ? posCalc().pay.cash : n; const e = $('#posGiven'); if (e) e.value = S.pos.tendered || ''; posLive(); };
-A.posClear = () => { Object.assign(S.pos, { date: '', memo: '', editId: '', orig: null, cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [], waPhone: '' }); posRender(); const m = $('#posMeta'); if (m) m.innerHTML = posMetaHTML(); };
+A.posClear = () => { Object.assign(S.pos, { date: '', memo: '', editId: '', orig: null, cart: [], billDisc: 0, discType: '₹', cust: '', payMode: 'Multi', pay: { cash: 0, upi: 0, card: 0 }, exch: 0, tendered: 0, charges: [], waPhone: '', linkedOrder: '' }); posRender(); const m = $('#posMeta'); if (m) m.innerHTML = posMetaHTML(); };
 A.posApplyCredit = n => { S.pos.exch = num(n); closeModal(); if (S.page !== 'pos') A.go('pos'); else posRender(); toast('Exchange credit ' + money(n) + ' applied to the current bill', 'info'); };
 
 A.posEdit = i => {
@@ -1210,7 +1210,7 @@ A.posCheckout = () => run(async () => {
   const lines = c.lines.map(l => ({ itemId: l.itemId, name: l.name || l.it.name, size: l.size, vlabel: lineLbl(l, l.it.id ? l.it : null), qty: l.qty, free: num(l.free), price: num(l.price), mrp: num(l.mrp), disc: l.disc, net: Math.round(l.net * c.ratio * 100) / 100, gst: num(l.it.gst), hsn: l.it.hsn || '', unit: l.it.unit || '', cost: old?.lines.find(o => o.itemId === l.itemId && o.size === l.size)?.cost ?? costOf(l.it, l.size) }));
   const cost = sum(lines, l => l.cost * (l.qty + num(l.free))), multi = p.payMode === 'Multi', given = multi ? c.paid : num(p.tendered), change = multi ? c.change : (given > 0 && c.pay.cash > 0 ? Math.max(0, given - c.pay.cash) : 0);
   const usedPm = ['cash', 'upi', 'card'].filter(k => num(p.pay[k]) > 0), pmLabel = multi ? (usedPm.length > 1 ? 'Split' : usedPm.length ? { cash: 'Cash', upi: 'UPI', card: 'Card' }[usedPm[0]] : 'Due') : p.payMode;
-  const sale = { no, date: t, ts, customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || p.waPhone || '', customerPin: cust?.pin || '', customerGstin: cust?.gstin || '', lines, subtotal: c.sub, billDisc: c.bd, exchAdj: c.exch, charges: (p.charges || []).map(x => ({ name: x.name, amt: num(x.amt) })), extra: c.ex, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, payMode: pmLabel, tendered: given, change, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: 'pos', by: old?.by || S.user.name, ...(old ? { editedAt: Date.now(), editedBy: S.user.name } : {}) };
+  const sale = { no, date: t, ts, customerId: cust?.id || '', customerName: cust?.name || 'Walk-in', customerPhone: cust?.phone || p.waPhone || '', customerPin: cust?.pin || '', customerGstin: cust?.gstin || '', lines, subtotal: c.sub, billDisc: c.bd, exchAdj: c.exch, charges: (p.charges || []).map(x => ({ name: x.name, amt: num(x.amt) })), extra: c.ex, total: c.total, tax: Math.round(c.tax * 100) / 100, payments: c.pay, payMode: pmLabel, tendered: given, change, cost, profit: Math.round((c.total - c.tax - cost) * 100) / 100, source: p.linkedOrder ? 'online' : 'pos', ...(p.linkedOrder ? { orderId: p.linkedOrder, deliveryBoyId: S.orders.find(x => x.id === p.linkedOrder)?.assignedDeliveryBoyId || '' } : {}), by: old?.by || S.user.name, ...(old ? { editedAt: Date.now(), editedBy: S.user.name } : {}) };
   const b = writeBatch(db), sref = old ? sdoc('sales', old.id) : doc(scol('sales'));
   b.set(sref, sale);
   const delta = {}, move = (id, size, q) => { const k = id + '|' + size; delta[k] = num(delta[k]) + q; };
@@ -1220,6 +1220,7 @@ A.posCheckout = () => run(async () => {
   const due = {}; if (num(old?.payments?.due) && S.customers.some(x => x.id === old.customerId)) due[old.customerId] = -num(old.payments.due);
   if (c.pay.due > 0) due[cust.id] = num(due[cust.id]) + c.pay.due;
   Object.entries(due).forEach(([id, d]) => { if (d) b.update(sdoc('customers', id), { due: increment(d) }); });
+  if (p.linkedOrder) b.update(sdoc('online_orders', p.linkedOrder), { finalized: true, saleId: sref.id, needsFinalize: false, billedInPos: true, updatedAt: Date.now() });   // this order's stock & accounts are now handled by the POS bill
   await b.commit();
   if (old) await forgetReceipt(old.id);
   const at = S.sales.findIndex(x => x.id === sref.id), saved = { id: sref.id, ...sale };
@@ -1421,7 +1422,7 @@ PAGES.orders = () => {
     ${priceMismatch(o) ? '<div class="text-xs text-red-600 mt-1">⚠ Price differs from current catalog — verify before confirming</div>' : ''}
     ${upiPayLine(o)}
     ${o.assignedDeliveryBoyId ? `<div class="text-xs mt-1">🛵 ${esc(boyName(o.assignedDeliveryBoyId))}</div>` : ''}${o.outsourced ? `<div class="text-xs mt-1 text-violet-700">📦 ${esc(o.outsource?.partner)} ${o.outsource?.tracking ? '• ' + esc(o.outsource.tracking) : ''}</div>` : ''}${o.status === 'Delivered' ? `<div class="text-xs mt-1 text-emerald-700">Collected ${money(o.collected)} (${esc(o.payMode)}) ${o.finalized ? '• stock & accounts updated' : '• finalizing…'}</div>` : ''}${o.deliveryNote ? `<div class="text-xs text-red-600">Note: ${esc(o.deliveryNote)}</div>` : ''}
-    <div class="mt-3 space-y-2"><div class="flex flex-wrap gap-1"><button class="${BG}" onclick="A.ordView('${o.id}')">🔍 Details</button><button class="${BG}" onclick="A.ordPrint('${o.id}')">🖨 Print</button></div>
+    <div class="mt-3 space-y-2"><div class="flex flex-wrap gap-1"><button class="${BG}" onclick="A.ordView('${o.id}')">🔍 Details</button><button class="${BG}" onclick="A.ordPrint('${o.id}')">🖨 Print</button><button class="${BG} !bg-amber-100 !text-amber-800" onclick="A.shipLabel('${o.id}')">🏷 Shipping Label</button>${mg && can('canCreateBill') && !['Cancelled', 'Failed/Returned'].includes(o.status) ? (o.finalized || o.saleId ? `<button class="${BG} !bg-emerald-100 !text-emerald-700" onclick="A.ordBilled('${o.id}')">✔ Billed</button>` : `<button class="${BP}" onclick="A.ordToPos('${o.id}')">🧾 Bill in POS</button>`) : ''}</div>
     ${mg ? `${o.type !== 'pickup' && ['Pending', 'Confirmed', 'Out for Delivery'].includes(o.status) ? `<select class="${IN}" onchange="A.assign('${o.id}',this.value)"><option value="">— Assign delivery boy —</option>${boys().map(b => `<option value="${b.id}" ${o.assignedDeliveryBoyId === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : ''}
     <div class="flex flex-wrap gap-1">${o.status === 'Pending' ? `<button class="${BP}" onclick="A.ordSt('${o.id}','Confirmed')">Confirm</button>` : ''}${o.status === 'Confirmed' && o.type !== 'pickup' ? `<button class="${BP}" onclick="A.ordSt('${o.id}','Out for Delivery')">Out for Delivery</button>` : ''}${['Confirmed', 'Out for Delivery'].includes(o.status) ? `<button class="${BGR}" onclick="A.delivered('${o.id}')">${o.type === 'pickup' ? 'Picked up' : 'Delivered'}</button>` : ''}${['Out for Delivery'].includes(o.status) ? `<button class="${BR}" onclick="A.ordSt('${o.id}','Failed/Returned')">Failed</button>` : ''}${['Pending', 'Confirmed'].includes(o.status) ? `<button class="${BR}" onclick="A.ordSt('${o.id}','Cancelled')">Cancel</button>` : ''}
     ${o.type !== 'pickup' && ['Pending', 'Confirmed', 'Out for Delivery'].includes(o.status) ? `<button class="${BG} !bg-violet-100 !text-violet-700" onclick="A.outForm('${o.id}')">📦 ${o.outsourced ? 'Outsource Info' : 'Outsource Delivery'}</button>` : ''}${o.outsourced ? `<button class="${BGR}" onclick="A.outWaModal('${o.id}')">📲 WhatsApp</button>` : ''}
@@ -1430,7 +1431,7 @@ PAGES.orders = () => {
 };
 A.ordF = s => { S.ordF = s; renderPage(); };
 A.ordSt = (id, st) => run(async () => { if (!can('canManageOrders')) throw new Error('No permission'); await updateDoc(sdoc('online_orders', id), { status: st, updatedAt: Date.now() }); toast('Order ' + st); });
-A.assign = (id, bid) => run(async () => { const u = { assignedDeliveryBoyId: bid || null, updatedAt: Date.now() }; if (bid) u.outsourced = false; await updateDoc(sdoc('online_orders', id), u); toast(bid ? 'Assigned to ' + boyName(bid) : 'Unassigned'); });
+A.assign = (id, bid) => run(async () => { const bu = S.users.find(x => x.id === bid), u = { assignedDeliveryBoyId: bid || null, boyName: bu?.name || '', boyPhone: bu?.phone || '', updatedAt: Date.now() }; if (bid) u.outsourced = false; await updateDoc(sdoc('online_orders', id), u); toast(bid ? 'Assigned to ' + boyName(bid) : 'Unassigned'); });
 
 /* ---- order details + print slip ---- */
 A.ordView = id => {
@@ -1926,7 +1927,7 @@ function shopGrid() {
     return `<div class="bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col"><div class="relative aspect-square bg-slate-100">${main ? `<img loading="lazy" src="${esc(main)}" class="w-full h-full object-cover cursor-zoom-in" onclick="A.shZoom('${i.id}',${gi})" onerror="this.style.display='none'">` : '<div class="w-full h-full flex items-center justify-center text-5xl">👗</div>'}${off ? `<span class="absolute top-2 left-2 bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-full">${off}% OFF</span>` : ''}${!keys.length ? '<div class="absolute inset-0 bg-white/70 flex items-center justify-center font-bold text-slate-600">Out of stock</div>' : ''}</div>
     ${ph.length > 1 ? `<div class="flex gap-1 px-2 pt-2 overflow-x-auto">${ph.slice(0, 6).map((p, n) => `<img src="${esc(p)}" class="w-9 h-9 rounded object-cover border-2 ${n === gi ? 'border-indigo-600' : 'border-transparent'} cursor-pointer" onclick="A.shImg('${i.id}',${n})">`).join('')}</div>` : ''}
     <div class="p-3 flex-1 flex flex-col"><div class="font-semibold text-sm leading-tight">${esc(i.name)}</div><div class="text-xs text-slate-500">${esc(i.brand)} ${i.color ? '• ' + esc(i.color) : ''}${i.unit && i.unit !== 'pcs' ? ' • per ' + esc(i.unit) : ''}</div>${i.desc ? `<div class="text-xs text-slate-600 mt-1 line-clamp-2" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(i.desc)}</div><button class="text-xs text-indigo-600 text-left font-semibold" onclick="A.shInfo('${i.id}')">More details</button>` : ''}
-    <div class="mt-1">${from ? '<span class="text-xs text-slate-500">from </span>' : ''}<span class="font-bold text-indigo-700">${money(price)}</span> ${mrp > price ? `<s class="text-xs text-slate-400">${money(mrp)}</s>` : ''}</div>
+    <div class="mt-1">${from ? '<span class="text-xs text-slate-500">from </span>' : ''}<span class="font-bold text-indigo-700">${money(price)}</span> ${mrp > price ? `<s class="text-xs text-slate-400">${money(mrp)}</s>` : ''} <button class="float-right text-xs text-indigo-600 font-semibold" onclick="A.shShareProd('${i.id}')">📤 Share</button></div>
     <div class="flex flex-wrap gap-1 mt-2">${keys.map(k => `<button class="sz ${sel === k ? 'sel' : ''}" onclick="A.shSize('${i.id}','${k}')">${esc(shLbl(i, k))}</button>`).join('')}</div>
     <button class="${BP} mt-auto w-full mt-3" ${keys.length ? '' : 'disabled style="opacity:.4"'} onclick="A.shAdd('${i.id}')">Add to Cart</button></div></div>`;
   }).join('') || '<div class="col-span-full text-center text-slate-400 py-16">No products available right now</div>';
@@ -1934,8 +1935,9 @@ function shopGrid() {
 function renderShop() {
   const st = SH.st;
   if (SH.blocked) { $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="bg-white rounded-2xl shadow p-8 max-w-md text-center"><div class="text-5xl">🏬</div><h1 class="text-xl font-bold mt-3">${esc(SH.blocked.t)}</h1><p class="text-sm text-slate-500 mt-2">${esc(SH.blocked.m)}</p></div></div>`; return; }
-  $('#app').innerHTML = `<div class="min-h-screen pb-16"><header class="bg-white shadow-sm sticky top-0 z-30"><div class="max-w-6xl mx-auto px-3 py-3 flex items-center gap-3"><div class="min-w-0"><div class="font-bold text-lg truncate">${esc(st.storeName)}</div><div class="text-xs text-slate-500 truncate">${esc(st.tagline || '')}</div></div>
-  <input class="${IN} flex-1 max-w-md ml-auto" placeholder="🔍 Search products" value="${esc(SH.q)}" oninput="A.shQ(this.value)"><button class="${BG}" onclick="A.shMy()">📦 My Orders</button>${waOn('otp') ? `<button class="${BG}" onclick="A.shTrack()">🔎 Find</button>` : ''}${st.returnsOn && SH.retPlan !== false ? `<button class="${BG}" onclick="A.shRetForm()">↩ Return</button>` : ''}<button class="${BP} relative" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div>
+  $('#app').innerHTML = `<div class="min-h-screen pb-16"><header class="bg-white shadow-sm sticky top-0 z-30"><div class="max-w-6xl mx-auto px-3 pt-3 pb-2 flex items-center gap-2"><div class="min-w-0 flex-1"><div class="font-bold text-lg truncate">${esc(st.storeName)}</div><div class="text-xs text-slate-500 truncate">${esc(st.tagline || '')}</div></div>
+  <div class="flex items-center gap-1.5 shrink-0"><button class="${BG} whitespace-nowrap" onclick="A.shMy()">📦 My Orders</button>${waOn('otp') ? `<button class="${BG} whitespace-nowrap" onclick="A.shTrack()">🔎 Find</button>` : ''}${st.returnsOn && SH.retPlan !== false ? `<button class="${BG} whitespace-nowrap" onclick="A.shRetForm()">↩ Return</button>` : ''}<button class="${BP} relative whitespace-nowrap" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div></div>
+  <div class="max-w-6xl mx-auto px-3 pb-2"><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-lg pointer-events-none">🔍</span><input type="search" class="${IN} w-full !pl-10 !py-3 !text-base !rounded-xl" style="font-size:16px" placeholder="Search products by name, brand or colour…" value="${esc(SH.q)}" oninput="A.shQ(this.value)" autocomplete="off"></div></div>
   <div id="shCats" class="max-w-6xl mx-auto px-3 pb-2 flex gap-2 overflow-x-auto">${shopCats()}</div></header>
   <main class="max-w-6xl mx-auto p-3"><div id="shGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">${shopGrid()}</div></main>
   <footer class="text-center text-xs text-slate-500 py-6">${esc(st.address || '')}<br>${st.phone ? 'Call: ' + esc(st.phone) : ''}</footer></div>`;
@@ -2391,7 +2393,7 @@ A.shTrackGo = () => run(async () => {
   if (!r.customToken) throw new Error('Mobile verified, but the server did not return an access token for order tracking');
   await signInWithCustomToken(auth, r.customToken);
   const s = await getDocs(query(scol('online_orders'), where('buyerPhone', '==', p10))), l = s.docs.map(d => d.data()).sort((a, b) => num(b.ts) - num(a.ts));
-  $('#tr_res').innerHTML = l.map(o => `<div class="border rounded-lg p-2 text-sm"><div class="flex justify-between"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)}</div>${retOk(o) ? `<button class="${BG} mt-1 !py-1" onclick="A.shRetForm('${esc(o.no)}','${esc(p10)}')">↩ Request return</button>` : ''}</div>`).join('') || '<div class="text-slate-400 text-center">No orders found for this number</div>';
+  $('#tr_res').innerHTML = l.map(o => `<div class="border rounded-lg p-2 text-sm"><div class="flex justify-between"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)}</div>${o.status === 'Out for Delivery' ? shBoyCard(o) : ''}${retOk(o) ? `<button class="${BG} mt-1 !py-1" onclick="A.shRetForm('${esc(o.no)}','${esc(p10)}')">↩ Request return</button>` : ''}</div>`).join('') || '<div class="text-slate-400 text-center">No orders found for this number</div>';
 });
 
 /* ===================== SUBSCRIPTION PLANS PAGE ===================== */
@@ -3531,8 +3533,8 @@ A.shZoom = (id, n) => {
   z.innerHTML = `<button onclick="event.stopPropagation();A.zoomX()">×</button><img src="${esc(ph[n])}" style="height:76vh" onclick="event.stopPropagation()">
     <div style="position:absolute;left:0;right:0;bottom:10px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;padding:0 8px" onclick="event.stopPropagation()">
     ${ph.length > 1 ? `<a href="#" style="background:#fff;border-radius:999px;padding:6px 14px;font-weight:700" onclick="event.preventDefault();A.shZoom('${id}',${n - 1})">‹</a><span style="color:#fff;font-size:13px">${n + 1}/${ph.length}</span><a href="#" style="background:#fff;border-radius:999px;padding:6px 14px;font-weight:700" onclick="event.preventDefault();A.shZoom('${id}',${n + 1})">›</a>` : ''}
-    <a target="_blank" rel="noopener" style="background:#16a34a;color:#fff;border-radius:999px;padding:6px 14px;font-weight:700" href="https://wa.me/?text=${encodeURIComponent(text)}">WhatsApp</a>
-    <a target="_blank" rel="noopener" style="background:#1877f2;color:#fff;border-radius:999px;padding:6px 14px;font-weight:700" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}">Facebook</a>
+    <a href="#" style="background:#16a34a;color:#fff;border-radius:999px;padding:6px 14px;font-weight:700" onclick="event.preventDefault();A.shShareProd('${id}',${n},'wa')">WhatsApp</a>
+    <a href="#" style="background:#1877f2;color:#fff;border-radius:999px;padding:6px 14px;font-weight:700" onclick="event.preventDefault();A.shShareProd('${id}',${n},'fb')">Facebook</a>
     ${navigator.share ? `<a href="#" style="background:#fff;border-radius:999px;padding:6px 14px;font-weight:700" onclick="event.preventDefault();navigator.share({title:'${esc(i.name).replace(/'/g, '')}',text:'${esc(i.name).replace(/'/g, '')}',url:'${link}'}).catch(()=>{})">Share…</a>` : ''}</div>`;
   document.body.appendChild(z);
 };
@@ -3544,7 +3546,7 @@ A.shMy = async () => {
   for (const m of l) { try { const d = await getDoc(sdoc('online_orders', m.id)); out.push(d.exists() ? { ...d.data(), _id: m.id, _otp: d.data().status === 'Out for Delivery' ? await shGetOtp(m.id) : '' } : { no: m.no, ts: m.ts, _gone: 1 }); } catch (e) { out.push({ no: m.no, ts: m.ts, _err: 1 }); } }
   const el = $('#mo_l'); if (!el) return;
   el.innerHTML = out.map(o => o._gone || o._err ? `<div class="border rounded-lg p-2 text-sm"><b>${esc(o.no)}</b> <span class="text-xs text-slate-400">${o._err ? 'status could not be loaded' : 'order not found'}</span></div>` :
-    `<div class="border rounded-lg p-3 text-sm"><div class="flex justify-between items-center"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)} • ${o.type === 'pickup' ? 'Store pickup' : 'Home delivery'}</div><div class="text-xs mt-1">${(o.lines || []).map(x => esc(x.name) + ' × ' + x.qty).join(', ')}</div>${o.status === 'Out for Delivery' ? (o._otp ? `<div class="mt-2 rounded-lg bg-indigo-50 border border-indigo-200 p-2 text-center"><div class="text-[11px] text-slate-600">🔐 Your delivery OTP — tell it to the delivery person only when you receive the parcel</div><div class="text-3xl font-extrabold tracking-[.3em] text-indigo-700">${esc(o._otp)}</div></div>` : `<div class="text-xs mt-1 text-slate-500">🔐 Your delivery OTP was sent on WhatsApp. Verify your mobile (Track my order) to see it here.</div>`) : ''}${o.deliveryNote ? `<div class="text-xs mt-1 text-slate-600">📝 ${esc(o.deliveryNote)}</div>` : ''}${o.status === 'Delivered' && retOk(o) ? `<button class="${BG} mt-2 !py-1" onclick="A.shRetForm('${esc(o.no)}','${esc(o.buyerPhone || '')}')">↩ Request return</button>` : ''}</div>`).join('') + (SH.st.whatsapp ? `<a class="${BGR} inline-block mt-2" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}">💬 Message the shop</a>` : '') + `<button class="${BG} mt-2 ml-2" onclick="A.shMy()">⟳ Refresh</button>`;
+    `<div class="border rounded-lg p-3 text-sm"><div class="flex justify-between items-center"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)} • ${o.type === 'pickup' ? 'Store pickup' : 'Home delivery'}</div><div class="mt-2 divide-y border-t">${(o.lines || []).map(x => shMyLine(x)).join('')}</div>${o.status === 'Out for Delivery' ? shBoyCard(o) : ''}${o.status === 'Out for Delivery' ? (o._otp ? `<div class="mt-2 rounded-lg bg-indigo-50 border border-indigo-200 p-2 text-center"><div class="text-[11px] text-slate-600">🔐 Your delivery OTP — tell it to the delivery person only when you receive the parcel</div><div class="text-3xl font-extrabold tracking-[.3em] text-indigo-700">${esc(o._otp)}</div></div>` : `<div class="text-xs mt-1 text-slate-500">🔐 Your delivery OTP was sent on WhatsApp. Verify your mobile (Track my order) to see it here.</div>`) : ''}${o.deliveryNote ? `<div class="text-xs mt-1 text-slate-600">📝 ${esc(o.deliveryNote)}</div>` : ''}${o.status === 'Delivered' && retOk(o) ? `<button class="${BG} mt-2 !py-1" onclick="A.shRetForm('${esc(o.no)}','${esc(o.buyerPhone || '')}')">↩ Request return</button>` : ''}</div>`).join('') + (SH.st.whatsapp ? `<a class="${BGR} inline-block mt-2" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}">💬 Message the shop</a>` : '') + `<button class="${BG} mt-2 ml-2" onclick="A.shMy()">⟳ Refresh</button>`;
 };
 
 /* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
@@ -3699,10 +3701,11 @@ A.ordSt = (id, st) => run(async () => {
   const o = S.orders.find(x => x.id === id), now = Date.now(); let otp = '';
   if (st === 'Out for Delivery' && o && o.type !== 'pickup') {            // the OTP is created ONLY now, never when the order is placed
     otp = genOtp(); await setDoc(sdoc('delivery_otps', id), otpDoc(o, otp, 0, now));
-    await updateDoc(sdoc('online_orders', id), { status: st, otpSentAt: now, otpResends: 0, updatedAt: now });
+    const bu = S.users.find(x => x.id === o.assignedDeliveryBoyId);
+    await updateDoc(sdoc('online_orders', id), { status: st, otpSentAt: now, otpResends: 0, ...(bu ? { boyName: bu.name || '', boyPhone: bu.phone || '' } : {}), updatedAt: now });
   } else await updateDoc(sdoc('online_orders', id), { status: st, updatedAt: now });
   toast('Order ' + st);
-  if (o) { if (st === 'Confirmed') waNotify('order_confirmed', o); else if (otp) waNotify('out_for_delivery', o, { otp }); }
+  if (o) { if (st === 'Confirmed') waNotify('order_confirmed', o); else if (otp) { const bu = S.users.find(x => x.id === o.assignedDeliveryBoyId); waNotify('out_for_delivery', o, { otp, boyName: bu?.name || o.boyName || '', boyPhone: bu?.phone || o.boyPhone || '' }); } }
 });
 A.deliveredSave = id => run(async () => {
   const m = val('dl_m'), o = S.orders.find(x => x.id === id);
@@ -3714,9 +3717,9 @@ A.deliveredSave = id => run(async () => {
 A.dStart = id => run(async () => {
   const o = S.orders.find(x => x.id === id); if (!o) return; const otp = genOtp(), now = Date.now(); let made = true;
   try { await setDoc(sdoc('delivery_otps', id), otpDoc(o, otp, 0, now)); } catch (e) { made = false; console.warn('otp', e.message); }
-  await updateDoc(sdoc('online_orders', id), { status: 'Out for Delivery', ...(made ? { otpSentAt: now, otpResends: 0 } : {}), updatedAt: now });
+  await updateDoc(sdoc('online_orders', id), { status: 'Out for Delivery', boyName: S.user.name || '', boyPhone: S.user.phone || '', ...(made ? { otpSentAt: now, otpResends: 0 } : {}), updatedAt: now });
   toast(made ? 'Out for delivery — the OTP was sent to the customer' : 'Out for delivery — tap "Enter OTP & Deliver" → Send OTP', made ? 'ok' : 'info');
-  if (made) waNotify('out_for_delivery', o, { otp });
+  if (made) waNotify('out_for_delivery', o, { otp, boyName: S.user.name || '', boyPhone: S.user.phone || '' });
 });
 A.dResend = id => run(async () => {
   const o = S.orders.find(x => x.id === id); if (!o) return; const n = num(o.otpResends), now = Date.now();
@@ -3787,12 +3790,12 @@ const WS = { cfg: null, sec: null, outbox: [], tray: [], upi: null, upiSid: '', 
 const WA_KINDS = [['order_confirmed', '✅ Order Confirmed'], ['out_for_delivery', '🛵 Out for Delivery + OTP'], ['resend_otp', '🔁 Resend OTP'], ['bill_ready', '🧾 Bill / Invoice Ready'], ['delivered', '🎉 Delivery Successful']];
 const WA_DEF = {
   order_confirmed: 'Hello {customer_name}, your order {order_id} at {store_name} is confirmed ✅\nAmount: {amount}\nThank you for shopping with us!',
-  out_for_delivery: 'Hello {customer_name}, your order {order_id} from {store_name} is out for delivery 🛵\nAmount: {amount}\nYour delivery OTP is *{otp}* — tell it to the delivery person only when you receive the parcel.',
+  out_for_delivery: 'Hello {customer_name}, your order {order_id} from {store_name} is out for delivery 🛵\nAmount: {amount}\nDelivery by: {delivery_boy}\nYour delivery OTP is *{otp}* — tell it to the delivery person only when you receive the parcel.',
   resend_otp: 'Hello {customer_name}, your NEW delivery OTP for order {order_id} ({store_name}) is *{otp}*.\nThe earlier OTP no longer works.',
   bill_ready: 'Hello {customer_name}, your bill {order_id} from {store_name} is ready.\nAmount: {amount}\nThank you, visit again 🙏',
   delivered: 'Hello {customer_name}, your order {order_id} from {store_name} was delivered successfully ✅\nAmount: {amount}\nThank you for shopping with us!'
 };
-const waTpl = (kind, v) => String(WS.cfg?.tpl?.[kind] || WA_DEF[kind] || '').replace(/\{(customer_name|order_id|amount|otp|store_name)\}/g, (m, k) => v[k] ?? '');
+const waTpl = (kind, v) => String(WS.cfg?.tpl?.[kind] || WA_DEF[kind] || '').replace(/\{(customer_name|order_id|amount|otp|store_name|delivery_boy)\}/g, (m, k) => v[k] ?? '');
 const waCanRead = () => !!S.user && !S.user.isDelivery && (isOwner() || can('canManageOrders') || can('canCreateBill'));
 
 /* encrypt the API secrets before they are stored (AES-GCM, key derived from this store's id + licence; never written to Firestore) */
@@ -3827,7 +3830,7 @@ async function waNotify(kind, o, extra = {}) {
   try {
     if (WS.cfg?.on?.[kind] === false) return;
     const phone = o.customer?.phone || o.customerPhone; if (!phone) return;
-    const vars = { customer_name: o.customer?.name || o.customerName || 'Customer', order_id: o.no || '', amount: money(o.total), otp: extra.otp || '', store_name: S.settings?.storeName || S.store?.storeName || '' };
+    const vars = { customer_name: o.customer?.name || o.customerName || 'Customer', order_id: o.no || '', amount: money(o.total), otp: extra.otp || '', store_name: S.settings?.storeName || S.store?.storeName || '', delivery_boy: (extra.boyName ?? o.boyName) ? (extra.boyName ?? o.boyName) + ((extra.boyPhone ?? o.boyPhone) ? ' (' + (extra.boyPhone ?? o.boyPhone) + ')' : '') : 'our delivery partner' };
     if (!waCanRead()) {                                                                // delivery boy: queue it; the shop's dashboard sends it with the shop's own WhatsApp
       await addDoc(scol('wa_outbox'), { kind, phone: waPhone(phone), vars, name: vars.customer_name, orderId: o.id || '', ts: Date.now(), storeId: SID }); return;
     }
@@ -3877,7 +3880,7 @@ PAGES.wastore = () => {
         <div class="ws-gw ${prov === 'gateway' ? '' : 'hidden'} md:col-span-2 grid md:grid-cols-2 gap-3">${f('ws_gurl', 'Gateway send-message URL', c.gatewayUrl || '', 'url', 'https://…')}${f('ws_gin', 'Instance ID (if your gateway uses one)', c.instanceId || '')}${f('ws_gkey', 'Gateway API key', '', 'password', hasSec && sec.gatewayKey ? '•••••• saved — leave blank to keep' : 'paste key')}</div></div>
         <div class="text-xs bg-amber-50 border border-amber-200 rounded-lg p-2 mt-3 text-amber-800">🔒 Tokens / keys are encrypted (AES-GCM) before they are saved, are readable only by this store's owner and order staff, and are never shown again. Meta only allows free-text messages inside a 24-hour customer window — for first contact use an approved template or click-to-chat.</div>
         <div class="flex flex-wrap items-end gap-2 mt-3"><div class="flex-1 min-w-[200px]">${f('ws_test', 'Send a test message to', '', 'tel', '10-digit mobile')}</div><button class="${BGR}" onclick="A.waTest()">✉ Send Test Message</button></div></div>`, 'mb-4') +
-    card(`<div class="font-semibold mb-1">Message templates</div><div class="text-xs text-slate-500 mb-3">Placeholders: <code>{customer_name}</code> <code>{order_id}</code> <code>{amount}</code> <code>{otp}</code> <code>{store_name}</code></div>
+    card(`<div class="font-semibold mb-1">Message templates</div><div class="text-xs text-slate-500 mb-3">Placeholders: <code>{customer_name}</code> <code>{order_id}</code> <code>{amount}</code> <code>{otp}</code> <code>{store_name}</code> <code>{delivery_boy}</code></div>
       <div class="space-y-3">${WA_KINDS.map(([k, l]) => `<div class="border rounded-xl p-3"><div class="flex items-center justify-between mb-1"><b class="text-sm">${l}</b><label class="text-xs flex items-center gap-1"><input type="checkbox" id="wsk_${k}" ${c.on?.[k] === false ? '' : 'checked'}> send</label></div><textarea id="wst_${k}" rows="3" class="${IN}">${esc(c.tpl?.[k] || WA_DEF[k])}</textarea><button class="text-xs text-indigo-600 mt-1" onclick="A.waTplReset('${k}')">Reset to default</button></div>`).join('')}</div>`, 'mb-4') +
     card(`<div class="font-semibold mb-1">Waiting to be sent (${WS.outbox.length})</div><div class="text-xs text-slate-500 mb-2">Messages created by delivery boys (OTP, delivered…) arrive here and are sent with <b>your</b> WhatsApp — automatically in API mode, or by one tap in click-to-chat mode.</div>${WS.outbox.length ? WS.outbox.map(q => `<div class="flex items-center justify-between gap-2 border-t py-1 text-sm"><span>${esc(waLabel(q.kind))} • ${esc(q.name || '')} ${esc(q.phone)}</span><span class="text-xs text-slate-400">${fdt(q.ts)}</span></div>`).join('') : '<div class="text-sm text-slate-400">Nothing waiting.</div>'}`);
   return { html };
@@ -3904,3 +3907,90 @@ A.waTest = () => run(async () => {
   if (!waApiReady()) { if (document.querySelector('input[name=wsm]:checked')?.value === 'api') throw new Error('Save your API settings first, then send the test'); window.open(wa(ph, text), '_blank'); return; }
   await waApiSend(WS.cfg, WS.sec, waPhone(ph), text); toast('Test message sent');
 });
+
+
+/* =====================================================================
+   UPDATE 8 — delivery person shown to the customer, My Orders with photos, shipping label (QR),
+   online order → POS bill (stock moves with the sale), share product with photo + store link
+   ===================================================================== */
+
+/* ---------- customer side: order history with photos, delivery person ---------- */
+function shMyLine(x) {
+  const it = SH.items.find(i => i.id === x.itemId), src = x.photo || it?.photo || '';
+  const img = src ? `<img src="${esc(src)}" loading="lazy" alt="" class="w-14 h-14 rounded-lg object-cover border cursor-zoom-in shrink-0" onclick="A.shOrdImg('${esc(x.itemId || '')}',this.src)" onerror="this.style.display='none'">` : '<div class="w-14 h-14 rounded-lg bg-slate-100 flex items-center justify-center text-xl shrink-0">🛍</div>';
+  return `<div class="flex items-center gap-2 py-1.5">${img}<div class="min-w-0 flex-1"><div class="font-semibold text-sm leading-tight">${esc(x.name)}</div><div class="text-xs text-slate-500">${esc(x.vlabel || '')}${x.vlabel ? ' • ' : ''}Qty ${x.qty} × ${money(x.price)}</div></div><div class="text-sm font-semibold whitespace-nowrap">${money(num(x.price) * num(x.qty))}</div></div>`;
+}
+function shBoyCard(o) {
+  if (o.type === 'pickup') return '';
+  if (!o.boyName && !o.boyPhone) return '<div class="text-xs mt-2 text-slate-500">🛵 Your parcel is out for delivery.</div>';
+  return `<div class="mt-2 rounded-lg bg-sky-50 border border-sky-200 p-2 flex items-center justify-between gap-2"><div class="text-sm min-w-0"><div class="text-[11px] text-slate-500">🛵 Your delivery person</div><b class="truncate block">${esc(o.boyName || 'Delivery person')}</b>${o.boyPhone ? `<span class="text-xs text-slate-600">📞 ${esc(o.boyPhone)}</span>` : ''}</div>${o.boyPhone ? `<a class="${BGR} !py-1.5 shrink-0" href="tel:${esc(o.boyPhone)}">📞 Call</a>` : ''}</div>`;
+}
+function shZoomImgOpen(src) {
+  closeZoom(); const z = document.createElement('div'); z.id = 'zoom'; z.onclick = closeZoom;
+  z.innerHTML = `<button onclick="event.stopPropagation();A.zoomX()">×</button><img src="${esc(src)}" onclick="event.stopPropagation()">`; document.body.appendChild(z);
+}
+A.shOrdImg = (itemId, src) => { if (itemId && SH.items.some(i => i.id === itemId) && shPhotos(SH.items.find(i => i.id === itemId)).length) A.shZoom(itemId, 0); else shZoomImgOpen(src); };
+
+/* ---------- share a product WITH its photo + product link + store link ---------- */
+A.shShareProd = async (id, n, via) => {
+  const i = SH.items.find(x => x.id === id); if (!i) return;
+  const ph = shPhotos(i), src = ph[Math.max(0, num(n)) % (ph.length || 1)] || '', store = base() + '?store=' + encodeURIComponent(SID), link = store + '&p=' + encodeURIComponent(id);
+  const price = shKeys(i).length ? Math.min(...shKeys(i).map(k => priceOf(i, k))) : num(i.price), mrp = shKeys(i).length ? Math.max(...shKeys(i).map(k => mrpOf(i, k))) : num(i.mrp);
+  const text = `🛍 ${i.name}${i.brand ? ' — ' + i.brand : ''}\n💰 ${money(price)}${mrp > price ? ' (MRP ' + money(mrp) + ')' : ''}\n\n👉 View this product:\n${link}\n\n🏬 Visit our store — ${SH.st.storeName}:\n${store}`;
+  try {
+    if (src && navigator.canShare && navigator.share) {                                   // phone: photo + text go together into WhatsApp / Facebook / any app
+      const blob = await (await fetch(src)).blob(), ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg'), file = new File([blob], 'product.' + ext, { type: blob.type || 'image/jpeg' });
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text, title: i.name }); return; }
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }                                  // cancelled → stop; any other error → fall back to link share
+  if (via === 'fb') window.open('https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(link) + '&quote=' + encodeURIComponent(i.name + ' — ' + money(price)), '_blank');
+  else if (via === 'wa' || !navigator.share) window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  else { try { await navigator.share({ title: i.name, text, url: link }); } catch (e) { } }
+  toast('Photo can be attached directly when sharing from a phone — here the product link + store link are shared', 'info');
+};
+
+/* ---------- shipping label (QR + barcode) ---------- */
+const LBL_SIZES = { '4x6': ['4 × 6 in (100 × 150 mm) — courier label', '100mm 150mm', '94mm'], a6: ['A6 (105 × 148 mm)', 'A6', '98mm'], a5: ['A5 (148 × 210 mm)', 'A5', '140mm'], '80': ['80 mm thermal roll', '', '72mm'] };
+function bcSvg(code) {
+  try { if (typeof JsBarcode === 'undefined') return ''; const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); JsBarcode(sv, String(code), { format: 'CODE128', width: 2, height: 42, displayValue: true, fontSize: 13, margin: 0, textMargin: 2 }); sv.setAttribute('style', 'max-width:100%;height:auto'); return sv.outerHTML; } catch (e) { return ''; }
+}
+function shipLabelHTML(o, size) {
+  const st = S.settings, W = (LBL_SIZES[size] || LBL_SIZES['4x6'])[2], c = o.customer || {}, pickup = o.type === 'pickup';
+  const paid = o.payMode === 'Prepaid' || o.payVerified || o.upiPaid, pay = paid ? 'PREPAID — DO NOT COLLECT' : 'COD — COLLECT ' + money(o.total);
+  const qrText = [`Order: ${o.no}`, `Store: ${st.storeName}${st.phone ? ' (' + st.phone + ')' : ''}`, `To: ${c.name || ''}, ${c.phone || ''}`, pickup ? 'Store pickup' : `Addr: ${c.address || ''}`, c.pin ? 'PIN: ' + c.pin : '', paid ? 'PREPAID' : 'COD: ' + num(o.total)].filter(Boolean).join('\n');
+  const items = (o.lines || []).slice(0, 8).map(l => `<div style="display:flex;justify-content:space-between;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.name)}${l.vlabel ? ' (' + esc(l.vlabel) + ')' : ''}</span><b>×${l.qty}</b></div>`).join('') + ((o.lines || []).length > 8 ? `<div>+ ${(o.lines || []).length - 8} more item(s)</div>` : '');
+  return `<div class="inv" style="width:${W};font:12px/1.35 Arial,Helvetica,sans-serif;color:#000;border:2px solid #000;padding:3mm;box-sizing:border-box">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;border-bottom:2px solid #000;padding-bottom:2mm"><div><div style="font-size:15px;font-weight:800">${esc(st.storeName)}</div><div style="font-size:10.5px">${esc(st.address || '')}${st.phone ? '<br>Ph: ' + esc(st.phone) : ''}</div></div><div style="text-align:right;font-size:10.5px"><b style="font-size:13px">${esc(o.no)}</b><br>${esc(o.date || '')}</div></div>
+    <div style="padding:2mm 0;border-bottom:2px solid #000"><div style="font-size:10px;font-weight:700;letter-spacing:.08em">${pickup ? 'STORE PICKUP FOR' : 'DELIVER TO'}</div><div style="font-size:17px;font-weight:800;line-height:1.2">${esc(c.name || '')}</div><div style="font-size:14px;font-weight:700">📞 ${esc(c.phone || '')}</div>${pickup ? '' : `<div style="font-size:13px;margin-top:1mm;word-break:break-word">${esc(c.address || '')}</div>${c.pin ? `<div style="font-size:18px;font-weight:800;margin-top:1mm">PIN: ${esc(c.pin)}</div>` : ''}`}</div>
+    <div style="text-align:center;font-size:15px;font-weight:800;border:2px solid #000;margin:2mm 0;padding:1.5mm">${esc(pay)}</div>
+    <div style="font-size:11px;border-bottom:1px dashed #000;padding-bottom:2mm"><div style="font-weight:700;margin-bottom:1mm">CONTENTS (${(o.lines || []).reduce((a, l) => a + num(l.qty), 0)} pcs)</div>${items}</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:3mm;padding-top:2mm"><div style="width:30mm;flex-shrink:0">${qrImg(qrText, 112)}</div><div style="flex:1;min-width:0;text-align:center">${bcSvg(o.no)}<div style="font-size:9.5px;margin-top:1mm">Scan QR for order &amp; address details</div></div></div>
+    ${o.note ? `<div style="font-size:10.5px;margin-top:1.5mm"><b>Note:</b> ${esc(o.note)}</div>` : ''}</div>`;
+}
+A.shipLabel = (id, size) => {
+  const o = S.orders.find(x => x.id === id); if (!o) return; if (size) LS.set('lblSize', size); size = size || LS.get('lblSize', '4x6');
+  modal('🏷 Shipping Label — ' + esc(o.no), `<div class="flex flex-wrap gap-2 items-center mb-3"><select class="border rounded-lg px-2 py-2 text-sm" onchange="A.shipLabel('${id}',this.value)">${Object.entries(LBL_SIZES).map(([k, v]) => `<option value="${k}" ${k === size ? 'selected' : ''}>${v[0]}</option>`).join('')}</select><button class="${BP}" onclick="A.shipPrint('${id}','${size}')">🖨 Print Label</button><button class="${BG}" onclick="A.closeModal()">Close</button></div><div class="text-xs text-slate-500 mb-2">Print it, stick it on the parcel. The QR holds the order no., customer, address, PIN and COD amount; the barcode is the order no.</div><div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[62vh]"><div class="bg-white mx-auto shadow" style="width:fit-content;padding:6px">${shipLabelHTML(o, size)}</div></div>`, true);
+};
+A.shipPrint = (id, size) => { const o = S.orders.find(x => x.id === id); if (!o) return; const sz = (LBL_SIZES[size] || LBL_SIZES['4x6'])[1]; printHTML(shipLabelHTML(o, size), '80', false, `@page{${sz ? 'size:' + sz + ';' : ''}margin:3mm}`); };
+
+/* ---------- online order → POS (seller panel) ---------- */
+A.ordBilled = id => { const o = S.orders.find(x => x.id === id); const s = o && S.sales.find(x => x.id === o.saleId); if (s) A.invPreview(s.id); else toast('This order is already billed (stock & accounts updated)', 'info'); };
+A.ordToPos = id => run(async () => {
+  const o = S.orders.find(x => x.id === id); if (!o) return;
+  if (!can('canManageOrders') || !can('canCreateBill')) throw new Error('You need both order and billing permission');
+  if (o.finalized || o.saleId) throw new Error('This order is already billed');
+  if (S.pos.editId) throw new Error('Finish or stop editing the old bill in POS first');
+  if (S.pos.cart.length && !confirm('The bill now open in POS will be replaced by this online order. Continue?')) return;
+  const cart = [], miss = [];
+  o.lines.forEach(l => { const it = S.items.find(x => x.id === l.itemId); if (!it) return miss.push(l.name); cart.push({ itemId: l.itemId, size: l.size, qty: num(l.qty), name: l.name || it.name, vlabel: l.vlabel || vLabel(it, l.size), price: num(l.price), mrp: num(l.mrp) || mrpOf(it, l.size), dtxt: '', free: 0 }); });
+  if (!cart.length) throw new Error('None of these products exist in inventory any more');
+  const ph = String(o.customer?.phone || '').trim(); let cust = ph ? S.customers.find(c => c.phone && c.phone === ph) : null;
+  if (!cust) { const d = { name: o.customer?.name || 'Online customer', phone: ph, address: o.customer?.address || '', pin: o.customer?.pin || '', gstin: '', due: 0, createdAt: Date.now() }; const cr = await addDoc(scol('customers'), d); cust = { id: cr.id, ...d }; S.customers.push(cust); }
+  const paid = o.payMode === 'Prepaid' || o.payVerified || o.upiPaid, tot = num(o.total);
+  Object.assign(S.pos, { cart, cust: cust.id, memo: o.no, date: '', billDisc: 0, discType: '₹', exch: 0, tendered: 0, waPhone: ph, linkedOrder: id, payMode: 'Multi', pay: { cash: 0, upi: paid ? tot : 0, card: 0 }, charges: num(o.delivery) ? [{ name: 'Delivery', amt: num(o.delivery) }] : [] });
+  closeModal(); A.go('pos');
+  toast(miss.length ? 'Loaded — not in inventory: ' + miss.join(', ') : 'Online order loaded in POS — check, take payment and save. Stock reduces when you save.', miss.length ? 'err' : 'ok');
+});
+{ const m0 = posMetaHTML; posMetaHTML = () => m0() + (S.pos.linkedOrder ? `<span class="chip bg-sky-100 text-sky-700">🛍 Online order ${esc(S.pos.memo)}</span><button class="${BG} !py-1" title="Detach from the online order" onclick="A.posUnlink()">✕ Cancel</button>` : ''); }
+
+A.posUnlink = () => { S.pos.linkedOrder = ''; A.posClear(); };
