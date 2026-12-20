@@ -1,0 +1,5 @@
+// আপনার বিদ্যমান firestore.rules-এর ভেতরে (match /databases/{database}/documents { ... } এর মধ্যে) যোগ করুন।
+// এই কালেকশনগুলো শুধু সার্ভার (Admin SDK) লিখবে/পড়বে — ব্রাউজার থেকে কখনো নয়।
+match /pg_orders/{id}  { allow read, write: if false; }
+match /pg_events/{id}  { allow read, write: if false; }
+match /pg_utr/{id}     { allow read, write: if false; }

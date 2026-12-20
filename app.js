@@ -464,9 +464,22 @@ const linksCard = () => `${card(`<div class="font-semibold mb-2">🔗 Shareable 
 A.copy = k => copyText(k === 'shop' ? storeLink() : base() + '?view=' + k);
 
 /* ===================== 9. DASHBOARD ===================== */
+/* colourful dashboard shortcut cards: one gradient per job, white text on dark-enough shades for high contrast */
+const QC_BASE = 'shrink-0 w-[108px] md:w-auto flex flex-col items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-br shadow-md py-2.5 px-1 text-center transition duration-150 hover:-translate-y-0.5 hover:shadow-xl hover:brightness-110 active:translate-y-0 active:scale-95 active:brightness-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300';
+const QC_DEF = 'from-slate-500 to-slate-700';
+const QC = {
+  'POS Billing': 'from-blue-500 to-blue-700',
+  'Purchase Entry': 'from-emerald-500 to-green-700',
+  'Supplier Payment': 'from-orange-500 to-orange-700',
+  'Customer Payment Receive': 'from-teal-500 to-sky-700',
+  'Hand Over Parcel': 'from-purple-500 to-violet-700',
+  'Settle Delivery Boy': 'from-pink-500 to-amber-600',
+  'Barcode Print': 'from-slate-600 to-indigo-700',
+  'Store Settings': 'from-slate-700 to-blue-950'
+};
 const quickBar = () => {
   const o = [['🧾', 'POS Billing', "A.go('pos')", can('canCreateBill') || can('canViewPOS')], ['📥', 'Purchase Entry', "A.go('purchase')", can('canViewSuppliers')], ['🏭', 'Supplier Payment', "A.qkPick('sup')", can('canViewSuppliers')], ['💰', 'Customer Payment Receive', "A.qkPick('cust')", can('canCollectDue')], ['📦', 'Hand Over Parcel', "A.qkPick('ho')", can('canManageOrders')], ['🛵', 'Settle Delivery Boy', "A.qkPick('st')", can('canManageOrders')], ['🏷', 'Barcode Print', 'A.bcOpen([])', can('canViewInventory') || can('canCreateEditStock')], ['⚙️', 'Store Settings', "A.go('settings')", isOwner()]].filter(x => x[3]);
-  return `<div class="mb-4"><div class="flex md:grid md:grid-cols-4 xl:grid-cols-8 gap-2 overflow-x-auto pb-1" style="scroll-snap-type:x proximity">${o.map(([i, l, f]) => `<button class="shrink-0 w-[108px] md:w-auto flex flex-col items-center justify-center gap-1 rounded-2xl bg-white border-2 border-indigo-100 hover:border-indigo-400 hover:shadow active:scale-95 transition py-2.5 px-1 text-center" onclick="${f}"><span class="text-2xl">${i}</span><span class="text-[11px] font-semibold leading-tight">${l}</span></button>`).join('')}</div></div>`;
+  return `<div class="mb-4"><div class="flex md:grid md:grid-cols-4 xl:grid-cols-8 gap-2 overflow-x-auto pb-1" style="scroll-snap-type:x proximity">${o.map(([i, l, f]) => `<button class="${QC_BASE} ${QC[l] || QC_DEF}" onclick="${f}" title="${l}"><span class="w-10 h-10 rounded-full bg-white/25 ring-1 ring-white/40 flex items-center justify-center text-2xl leading-none shadow-inner">${i}</span><span class="text-[11px] font-bold leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,.45)]">${l}</span></button>`).join('')}</div></div>`;
 };
 A.qkPick = kind => {
   const T = { sup: ['🏭 Pay which supplier?', S.suppliers.map(x => [x.id, x.name]), 'Continue'], cust: ['💰 Receive payment from which customer?', S.customers.filter(c => num(c.due) > 0).map(c => [c.id, c.name + ' — due ' + money(c.due)]), 'Continue'], ho: ['📦 Hand over parcels to which delivery boy?', boys().map(b => [b.id, b.name]), 'Continue'], st: ['🛵 Settle with which delivery boy?', boys().map(b => [b.id, b.name]), 'Continue'] }[kind];
