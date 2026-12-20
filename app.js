@@ -467,9 +467,11 @@ const quickBar = () => {
 A.qkPick = kind => {
   const T = { sup: ['🏭 Pay which supplier?', S.suppliers.map(x => [x.id, x.name]), 'Continue'], cust: ['💰 Receive payment from which customer?', S.customers.filter(c => num(c.due) > 0).map(c => [c.id, c.name + ' — due ' + money(c.due)]), 'Continue'], ho: ['📦 Hand over parcels to which delivery boy?', boys().map(b => [b.id, b.name]), 'Continue'], st: ['🛵 Settle with which delivery boy?', boys().map(b => [b.id, b.name]), 'Continue'] }[kind];
   if (!T[1].length) return toast(kind === 'cust' ? 'No customer has any due' : kind === 'sup' ? 'Add a supplier first' : 'Add a delivery boy first', 'info');
-  modal(T[0], `<select id="qk_s" class="${IN}">${T[1].map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BP}" onclick="A.qkGo('${kind}')">${T[2]}</button></div>`);
+  const srch = kind === 'sup' || kind === 'cust';
+  modal(T[0], `${srch ? qkPicker(kind) : `<select id="qk_s" class="${IN}">${T[1].map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`}<div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button id="qkGoBtn" class="${BP}" onclick="A.qkGo('${kind}')">${T[2]}</button></div>`);
+  if (srch) setTimeout(() => { const i = $('#spx_qk'); if (i) i.focus(); }, 60);
 };
-A.qkGo = kind => { const id = val('qk_s'); if (!id) return; closeModal(); ({ sup: A.supPayForm, cust: A.collectForm, ho: A.hoOpen, st: A.stOpen })[kind](id); };
+A.qkGo = kind => { const id = val('qk_s'); if (!id) return toast('Search and click a name from the list first', 'info'); closeModal(); ({ sup: A.supPayForm, cust: A.collectForm, ho: A.hoOpen, st: A.stOpen })[kind](id); };
 const netSales = d => sum(S.sales.filter(s => s.date === d), s => s.total) - sum(S.returns.filter(r => r.date === d), r => r.refund);
 const dayProfit = d => sum(S.sales.filter(s => s.date === d), s => s.profit) + sum(S.returns.filter(r => r.date === d), r => r.profit);
 PAGES.dashboard = () => {
@@ -746,14 +748,13 @@ A.adjSave = id => run(async () => {
 
 /* ---------- printing helper ---------- */
 let pageStyle;
-const pageRule = f => { const p = normPaper(f); return p === '58' || p === '80' ? '@page{margin:0}' : p === 'a5' ? '@page{size:A5;margin:8mm}' : '@page{size:A4;margin:10mm}'; };
+const pageRule = f => { const p = normPaper(f); return p === '58' || p === '80' ? '@page{margin:0}@media print{html,body{width:' + p + 'mm!important;min-width:0!important;margin:0!important;padding:0!important;overflow:visible!important}}' : p === 'a5' ? '@page{size:A5;margin:8mm}' : '@page{size:A4;margin:10mm}'; };
 function printHTML(html, fmt, noPrint, pageCss) {
   $('#printArea').innerHTML = html;
   if (!pageStyle) { pageStyle = document.createElement('style'); document.head.appendChild(pageStyle); }
   pageStyle.textContent = pageCss || pageRule(fmt);
   if (!noPrint) {                                                   // print only after every image (QR / barcode / logo) has really loaded
-    const imgs = [...$('#printArea').querySelectorAll('img')];
-    Promise.all(imgs.map(im => im.complete && im.naturalWidth ? 1 : new Promise(r => { im.onload = im.onerror = r; setTimeout(r, 2500); }))).then(() => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => window.print(), 200))));
+    waitPrintReady(document, window).then(() => window.print());          // QR <img>/<canvas>/<svg>, barcodes, logo and fonts are ready
   }
 }
 
@@ -869,7 +870,7 @@ function bcLinesHTML() {
     const d = bcData(r); if (!d) return '';
     return `<tr><td><div class="font-semibold text-sm">${esc(d.name)}</div><div class="text-xs text-slate-500">${r.vkey ? esc(d.variant) + ' • ' : ''}${money(d.price)}</div></td><td class="font-mono">${esc(d.code)}</td>
     <td>${r.vkey ? '—' : `<select class="border rounded px-1 text-xs" onchange="A.bcRow(${i},'size',this.value)"><option value="">—</option>${SIZES.map(s => `<option value="${s}" ${r.size === s ? 'selected' : ''}>${sizeLabel(s)}</option>`).join('')}</select>`}</td>
-    <td><input type="number" min="1" max="500" class="border rounded w-16 px-1" value="${r.copies}" oninput="A.bcRow(${i},'copies',this.value)"></td><td><button class="text-red-500" onclick="A.bcRm(${i})">✕</button></td></tr>`;
+    <td class="whitespace-nowrap"><button class="${BG} !px-2 !py-0" onclick="A.bcQty(${i},-1)">−</button> <input type="number" min="0" max="500" class="border rounded w-14 px-1 text-center" value="${r.copies}" oninput="A.bcRow(${i},'copies',this.value)"> <button class="${BG} !px-2 !py-0" onclick="A.bcQty(${i},1)">+</button></td><td><button class="text-red-500" onclick="A.bcRm(${i})">✕</button></td></tr>`;
   }).join('')}</tbody></table></div><div class="mt-2"><button class="${BG}" onclick="A.bcClear()">Clear list</button></div>`;
 }
 PAGES.barcode = () => {
@@ -901,14 +902,14 @@ A.bcAdd = (itemId, vkey, size, copies) => {
   const ex = B.lines.find(x => x.itemId === itemId && (x.vkey || '') === (vkey || '') && (x.size || '') === (size || ''));
   const def = vkey ? num(it.sizeStock?.[vkey]) : sum(SIZES, s => it.sizeStock?.[s]);
   if (ex) { if (copies) ex.copies = copies; else toast('Already in the list', 'info'); }
-  else B.lines.push({ itemId, vkey: vkey || '', size: size || '', copies: copies || Math.max(1, def) });
+  else B.lines.push({ itemId, vkey: vkey || '', size: size || '', copies: copies || 1 });
   if ($('#bcLines')) { $('#bcLines').innerHTML = bcLinesHTML(); bcRefresh(); }
 };
 A.bcAddAll = id => { const it = S.items.find(i => i.id === id); if (it) bcRowsFor(it).forEach(r => A.bcAdd(r.itemId, r.vkey, r.size, r.copies)); };
 function bcRowsFor(it) {
   const rows = [], baseQty = sum(SIZES, s => it.sizeStock?.[s]);
-  if (baseQty > 0 || !variantsOf(it).length) rows.push({ itemId: it.id, vkey: '', size: '', copies: Math.max(1, baseQty) });
-  variantsOf(it).forEach(v => rows.push({ itemId: it.id, vkey: v.id, size: '', copies: Math.max(1, num(it.sizeStock?.[v.id])) }));
+  if (baseQty > 0 || !variantsOf(it).length) rows.push({ itemId: it.id, vkey: '', size: '', copies: 1 });
+  variantsOf(it).forEach(v => rows.push({ itemId: it.id, vkey: v.id, size: '', copies: 1 }));
   return rows;
 }
 A.bcRow = (i, k, v) => { const r = bcState().lines[i]; if (!r) return; r[k] = k === 'copies' ? Math.max(0, Math.floor(num(v))) : v; bcRefresh(); };
@@ -1127,7 +1128,7 @@ const posPaySumHTML = c => `<div class="grid grid-cols-3 gap-1 text-center"><div
 function posSideHTML(c) {
   const p = S.pos, cu = S.customers.find(x => x.id === p.cust);
   const pay = (k, ic, l, f) => `<div class="flex items-center gap-1.5"><label class="w-[112px] text-xs font-bold text-slate-700 whitespace-nowrap">${ic} ${l} <kbd>${f}</kbd></label><input id="pay_${k}" type="number" min="0" class="${IN} !py-1.5" placeholder="0" value="${p.pay[k] || ''}" oninput="A.posPay('${k}',this.value)"><button class="sz !px-2 whitespace-nowrap" title="Put the remaining amount here" onclick="A.posFill('${k}')">Rest</button></div>`;
-  return sbox('CUSTOMER DETAILS', 'bg-slate-200 text-slate-700', `<select class="${IN} !py-1.5 mb-1.5" onchange="A.posSet('cust',this.value)"><option value="">CASH (Walk-in)</option>${S.customers.map(x => `<option value="${x.id}" ${p.cust === x.id ? 'selected' : ''}>${esc(x.name)} ${esc(x.phone)}</option>`).join('')}</select><div class="flex items-center gap-2"><div class="flex-1 text-xs text-slate-500 truncate">📞 ${cu?.phone ? esc(cu.phone) : 'Phone (optional)'}</div><button class="${BG} !py-1 !px-2 text-xs" onclick="A.custForm(true)">+ New <kbd>F7</kbd></button></div>`) +
+  return sbox('CUSTOMER DETAILS', 'bg-slate-200 text-slate-700', `${posCustPicker()}<div class="flex items-center gap-2"><div class="flex-1 text-xs text-slate-500 truncate">📞 ${cu?.phone ? esc(cu.phone) : 'Phone (optional)'}</div><button class="${BG} !py-1 !px-2 text-xs" onclick="A.custForm(true)">+ New <kbd>F7</kbd></button></div>`) +
   sbox('PAYMENT  (Cash + PhonePe + Card)', 'bg-emerald-200 text-emerald-900', `<div class="space-y-1.5">${pay('cash', '💵', 'Cash', 'F1')}${pay('upi', '📱', 'PhonePe', 'F3')}${pay('card', '💳', 'Card', 'F2')}</div><div id="posPaySum" class="mt-2">${posPaySumHTML(c)}</div>`) +
   sbox('EXTRA CHARGES &amp; DISCOUNT', 'bg-amber-200 text-amber-900', `<div class="flex gap-1.5 mb-1.5"><div class="flex-1"><label class="text-[10px] font-semibold text-slate-600">Invoice Discount <kbd>F6</kbd></label><div class="flex"><input id="posBD" type="number" min="0" class="${IN} !py-1.5 rounded-r-none" value="${p.billDisc || ''}" oninput="A.posBD(this.value)"><select class="border rounded-r-lg px-1 text-sm" onchange="A.posSet('discType',this.value)"><option ${p.discType === '₹' ? 'selected' : ''}>₹</option><option ${p.discType === '%' ? 'selected' : ''}>%</option></select></div></div><div class="w-24"><label class="text-[10px] font-semibold text-slate-600">Exchange ₹</label><input id="posEx" type="number" min="0" class="${IN} !py-1.5" value="${p.exch || ''}" oninput="A.posNum('exch',this.value)" placeholder="0"></div></div>
     <div class="flex flex-wrap gap-1 mb-1.5 text-xs">${[['5', '%'], ['10', '%'], ['15', '%'], ['20', '%'], ['50', '₹'], ['100', '₹']].map(([v, t]) => `<button class="sz" onclick="A.posQD('${v}','${t}')">${t === '₹' ? '₹' + v : v + '%'}</button>`).join('')}<button class="sz" onclick="A.posQD('0','₹')">✕</button></div>
@@ -1268,6 +1269,7 @@ A.posCheckout = () => run(async () => {
 function billQR(s) {
   try {
     if (typeof qrcode === 'undefined') return null;
+    if (!qrOn()) return null;                                       // Print UPI QR switch is OFF → no QR block in preview or print
     const st = S.settings, due = num(s.payments?.due), amt = due > 0 ? due : num(s.total), upi = String(st.upiId || '').trim();
     const text = upi ? `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(st.storeName || '')}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + s.no)}` : `${st.storeName}\nBill: ${s.no}\nAmount: Rs. ${amt.toFixed(2)}`;
     const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = '';
@@ -1354,9 +1356,9 @@ A.invPreview = (id, fmt, fresh) => {
   const phEl = document.getElementById('ip_ph'), keepPh = phEl ? phEl.value : null; Object.assign(IPV, { id, fresh: fresh ? 1 : 0 });
   const isDef = normPaper(paperSize()) === normPaper(f);
   modal((fresh ? '✅ Bill Saved — ' : 'Invoice Preview — ') + esc(s.no), `${fresh ? `<div class="text-center mb-3"><div class="text-3xl font-bold text-indigo-700">${money(s.total)}</div>${num(s.change) > 0 ? `<div class="text-lg font-bold text-emerald-700">Return change to customer: ${money(s.change)}</div>` : ''}</div>` : ''}
-  <div class="flex flex-wrap gap-2 mb-3 items-center"><select id="ip_f" class="border rounded-lg px-2 py-2 text-sm" onchange="A.invPreview('${id}',this.value,${fresh ? 1 : 0})">${paperOpts(f)}</select><button class="${BP}" onclick="A.printSale('${id}',val('ip_f'))">🖨 Print</button>${isDef ? '<span class="chip bg-emerald-100 text-emerald-700">✔ Default size</span>' : `<button class="${BG}" onclick="A.setDefaultPaper(val('ip_f'))">⭐ Set as Default</button>`}<button class="${BG}" onclick="A.closeModal()">${fresh ? 'New Bill' : 'Close'}</button></div>
+  <div class="flex flex-wrap gap-2 mb-3 items-center"><select id="ip_f" class="border rounded-lg px-2 py-2 text-sm" onchange="A.invPreview('${id}',this.value,${fresh ? 1 : 0})">${paperOpts(f)}</select><button class="${BP}" onclick="A.printSale('${id}',val('ip_f'))">🖨 Print</button>${isDef ? '<span class="chip bg-emerald-100 text-emerald-700">✔ Default size</span>' : `<button class="${BG}" onclick="A.setDefaultPaper(val('ip_f'))">⭐ Set as Default</button>`}<button class="${BG}" onclick="A.closeModal()">${fresh ? 'New Bill' : 'Close'}</button>${qrSwitchHTML()}</div>
   <div class="flex flex-wrap gap-2 mb-3 items-end"><div class="flex-1 min-w-[170px]"><label class="${LBL}">WhatsApp number</label><input id="ip_ph" type="tel" class="${IN}" placeholder="10-digit mobile number" value="${esc(keepPh ?? s.customerPhone ?? '')}"></div><button class="${BGR}" onclick="A.invWa('${id}')">💬 Send on WhatsApp</button></div>
-  <div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[58vh]"><div class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div>`, true);
+  <div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[58vh]"><div id="ipPrevBox" class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div>`, true);
 };
 const rbRows = q => {
   q = String(q || '').toLowerCase().trim();
@@ -1420,6 +1422,7 @@ function printSettingsHTML() {
     <div><label class="${LBL}">Invoice Footer Note</label><input id="ps_foot" class="${IN}" value="${esc(B.footer)}" placeholder="Thank You! Visit Again"></div>
     <div><label class="${LBL}">Default Barcode Print Mode</label><select id="ps_bmode" class="${IN}"><option value="die" ${B.bcMode === 'die' ? 'selected' : ''}>Die-Cut Sticker</option><option value="a4" ${B.bcMode === 'a4' ? 'selected' : ''}>A4 Sticker Sheet</option></select></div>
     <div><label class="${LBL}">Default Barcode Template Size</label><select id="ps_bsize" class="${IN}">${Object.entries(BC_SIZES).map(([k, s]) => `<option value="${k}" ${B.bcSize === k ? 'selected' : ''}>${s.label}</option>`).join('')}</select></div>
+    <div class="md:col-span-2">${qrSwitchHTML()} <span class="text-xs text-slate-500 ml-1">controls the UPI QR block on the invoice preview and the printout</span></div>
     <div class="md:col-span-2"><label class="${LBL}">Default label tick marks</label><div class="flex flex-wrap gap-4 text-sm">${BC_FIELDS.map(([k, l]) => `<label class="flex items-center gap-2"><input id="ps_f_${k}" type="checkbox" ${f[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div></div></div>
     <div class="flex flex-wrap gap-2 mt-4 justify-end"><button class="${BG}" onclick="A.psTest(0)">👁 Preview Invoice</button><button class="${BG}" onclick="A.psTest(1)">🖨 Test Print</button><button class="${BG}" onclick="A.closeModal();A.bcOpen([])">🏷 Barcode Print</button><button class="${BP}" onclick="A.psSave()">Save Print Settings</button></div>
     <p class="text-xs text-slate-500 mt-2">Saved on this device (browser localStorage) and kept after refresh. The sidebar, buttons and panels are hidden automatically while printing — only the invoice / barcode labels are printed.</p>`;
@@ -1434,7 +1437,7 @@ const demoSale = () => ({ no: 'INV-TEST-001', ts: Date.now(), customerName: 'Tes
 A.psTest = doPrint => {
   A.psSave(true); const s = demoSale(), f = paperSize();
   if (doPrint) printHTML(invoiceHTML(s, f), f);
-  else modal('Invoice Preview (sample)', `<div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[70vh]"><div class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div><div class="flex justify-end gap-2 mt-3"><button class="${BP}" onclick="A.psTest(1)">🖨 Test Print</button><button class="${BG}" onclick="A.closeModal()">Close</button></div>`, true);
+  else modal('Invoice Preview (sample)', `<div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[70vh]"><div id="psPrevBox" class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div><div class="flex flex-wrap justify-end items-center gap-2 mt-3">${qrSwitchHTML()}<button class="${BP}" onclick="A.psTest(1)">🖨 Test Print</button><button class="${BG}" onclick="A.closeModal()">Close</button></div>`, true);
 };
 
 /* ===================== 12. ONLINE ORDERS ===================== */
@@ -1450,7 +1453,7 @@ PAGES.orders = () => {
   const l = ordList(), mg = can('canManageOrders');
   const html = title('Online Orders', `<a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Shop online: ' + storeLink())}">Share Store Link</a><button class="${BG}" onclick="A.copy('shop')">Copy Store Link</button>`) +
     `<div class="flex flex-wrap gap-1 mb-3">${['All', ...ORD_STATUS, 'Outsourced'].map(s => `<button class="sz ${S.ordF === s ? 'sel' : ''} !py-1.5" onclick="A.ordF('${s}')">${s} (${s === 'All' ? S.orders.length : s === 'Outsourced' ? S.orders.filter(o => o.outsourced).length : S.orders.filter(o => o.status === s).length})</button>`).join('')}</div>
-    <div class="grid md:grid-cols-2 xl:grid-cols-3 gap-3">${l.map(o => card(`<div class="flex justify-between items-start"><div><div class="font-bold">${esc(o.no)}</div><div class="text-xs text-slate-500">${fdt(o.ts)}</div></div><div class="text-right"><span class="chip ${stColor(o.status)}">${esc(o.status)}</span>${o.outsourced ? '<div class="mt-1"><span class="chip bg-violet-100 text-violet-700">📦 Outsourced</span></div>' : ''}</div></div>
+    <div class="grid md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">${l.map(o => card(`<div class="cursor-pointer select-none" onclick="A.ordTog('${o.id}')" title="Click to expand / collapse"><div class="flex justify-between items-start gap-2"><div class="min-w-0"><div class="font-bold">${esc(o.no)}</div><div class="text-xs text-slate-500">${fdt(o.ts)}</div></div><div class="text-right shrink-0"><span class="chip ${stColor(o.status)}">${esc(o.status)}</span>${o.outsourced ? '<div class="mt-1"><span class="chip bg-violet-100 text-violet-700">📦 Outsourced</span></div>' : ''}</div></div><div class="flex items-center justify-between gap-2 mt-1.5 text-sm"><span class="truncate min-w-0"><b>${esc(o.customer?.name)}</b> <span class="text-xs text-slate-500">• ${o.lines.length} item${o.lines.length === 1 ? '' : 's'}</span></span><span class="shrink-0 flex items-center gap-2"><b>${money(o.total)}</b><span id="ordc_${o.id}" class="text-slate-400 text-xs">${ORDO[o.id] ? '▲' : '▼'}</span></span></div></div><div id="ordb_${o.id}" class="${ORDO[o.id] ? '' : 'hidden'}">
     <div class="mt-2 text-sm"><b>${esc(o.customer?.name)}</b> • <a class="text-indigo-600" href="tel:${esc(o.customer?.phone)}">${esc(o.customer?.phone)}</a><br><span class="text-slate-600">${o.type === 'pickup' ? '🏪 Store Pickup' : '🛵 ' + esc(o.customer?.address)}</span>${o.customer?.pin ? `<br><span class="text-slate-700">📮 Pin Code: <b>${esc(o.customer.pin)}</b></span>` : ''}${o.note ? `<br><i class="text-xs">“${esc(o.note)}”</i>` : ''}</div>
     <div class="mt-2 divide-y border-t">${ordLinesHTML(o)}</div>
     <div class="flex justify-between font-bold mt-2"><span>Total ${o.delivery ? '<small class="font-normal text-slate-500">(incl. delivery ' + money(o.delivery) + ')</small>' : ''}</span><span>${money(o.total)}</span></div>
@@ -1461,7 +1464,7 @@ PAGES.orders = () => {
     ${mg ? `${o.type !== 'pickup' && ['Pending', 'Confirmed', 'Out for Delivery'].includes(o.status) ? `<select class="${IN}" onchange="A.assign('${o.id}',this.value)"><option value="">— Assign delivery boy —</option>${boys().map(b => `<option value="${b.id}" ${o.assignedDeliveryBoyId === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : ''}
     <div class="flex flex-wrap gap-1">${o.status === 'Pending' ? `<button class="${BP}" onclick="A.ordSt('${o.id}','Confirmed')">Confirm</button>` : ''}${o.status === 'Confirmed' && o.type !== 'pickup' ? `<button class="${BP}" onclick="A.ordSt('${o.id}','Out for Delivery')">Out for Delivery</button>` : ''}${['Confirmed', 'Out for Delivery'].includes(o.status) ? `<button class="${BGR}" onclick="A.delivered('${o.id}')">${o.type === 'pickup' ? 'Picked up' : 'Delivered'}</button>` : ''}${['Out for Delivery'].includes(o.status) ? `<button class="${BR}" onclick="A.ordSt('${o.id}','Failed/Returned')">Failed</button>` : ''}${['Pending', 'Confirmed'].includes(o.status) ? `<button class="${BR}" onclick="A.ordSt('${o.id}','Cancelled')">Cancel</button>` : ''}
     ${o.type !== 'pickup' && ['Pending', 'Confirmed', 'Out for Delivery'].includes(o.status) ? `<button class="${BG} !bg-violet-100 !text-violet-700" onclick="A.outForm('${o.id}')">📦 ${o.outsourced ? 'Outsource Info' : 'Outsource Delivery'}</button>` : ''}${o.outsourced ? `<button class="${BGR}" onclick="A.outWaModal('${o.id}')">📲 WhatsApp</button>` : ''}
-    <a class="${BG}" target="_blank" href="${wa(o.customer?.phone, `Hi ${o.customer?.name}, your order ${o.no} from ${S.settings.storeName} is ${o.status}.`)}">💬</a></div>` : ''}</div>`)).join('') || '<div class="text-slate-400 p-8">No orders</div>'}</div>`;
+    <a class="${BG}" target="_blank" href="${wa(o.customer?.phone, `Hi ${o.customer?.name}, your order ${o.no} from ${S.settings.storeName} is ${o.status}.`)}">💬</a></div>` : ''}</div></div>`)).join('') || '<div class="text-slate-400 p-8">No orders</div>'}</div>`;
   return { html };
 };
 A.ordF = s => { S.ordF = s; renderPage(); };
@@ -1616,7 +1619,7 @@ function peTblHTML() {
 }
 function peSideHTML(c) {
   const pay = (k, ic, l) => `<div class="flex items-center gap-1.5"><label class="w-[100px] text-xs font-bold text-slate-700 whitespace-nowrap">${ic} ${l}</label><input id="pep_${k}" type="number" min="0" class="${IN} !py-1.5" placeholder="0" value="${PE.pay[k] || ''}" oninput="A.pePay('${k}',this.value)"><button class="sz !px-2" title="Put the remaining amount here" onclick="A.peFill('${k}')">Rest</button></div>`;
-  return sbox('SUPPLIER (মহাজন)', 'bg-teal-200 text-teal-900', `<select class="${IN} !py-1.5 mb-1.5" onchange="A.peF('supplier',this.value)"><option value="">— Select supplier —</option>${[...S.suppliers].sort((a, b) => a.name.localeCompare(b.name)).map(s => `<option value="${s.id}" ${PE.supplier === s.id ? 'selected' : ''}>${esc(s.name)}${num(s.balance) ? ' (due ' + money(s.balance) + ')' : ''}</option>`).join('')}</select>
+  return sbox('SUPPLIER (মহাজন)', 'bg-teal-200 text-teal-900', `${peSupPicker()}
     <div class="grid grid-cols-2 gap-1.5"><div><label class="text-[10px] font-semibold text-slate-600">Supplier bill no.</label><input class="${IN} !py-1.5" value="${esc(PE.billNo)}" oninput="A.peF('billNo',this.value)"></div><div><label class="text-[10px] font-semibold text-slate-600">Purchase date</label><input type="date" class="${IN} !py-1.5" value="${esc(PE.date)}" onchange="A.peF('date',this.value)"></div></div>`) +
   sbox('PAYMENT TO SUPPLIER', 'bg-emerald-200 text-emerald-900', `<div class="space-y-1.5">${pay('cash', '💵', 'Cash')}${pay('upi', '📱', 'PhonePe')}${pay('card', '💳', 'Card')}</div><div id="pePaySum" class="mt-2">${pePaySumHTML(c)}</div>`) +
   sbox('NOTE', 'bg-amber-200 text-amber-900', `<input class="${IN} !py-1.5" placeholder="Optional note" value="${esc(PE.note)}" oninput="A.peF('note',this.value)">`);
@@ -1759,7 +1762,7 @@ function dueRows(l) {
   return l.map(c => `<tr><td><b>${esc(c.name)}</b><div class="text-xs text-slate-500">${esc(c.address)}</div></td><td>${esc(c.phone)}</td><td class="${num(c.due) > 0 ? 'text-red-600 font-bold' : ''}">${money(c.due)}</td><td class="whitespace-nowrap">${can('canCollectDue') && num(c.due) > 0 ? `<button class="${BGR}" onclick="A.collectForm('${c.id}')">Collect</button> ` : ''}${num(c.due) > 0 && c.phone ? `<a class="${BG}" target="_blank" href="${wa(c.phone, `Dear ${c.name}, your pending due at ${S.settings.storeName} is ${money(c.due)}. Kindly pay at your earliest. Thank you.`)}">💬 Remind</a> ` : ''}<button class="${BG}" onclick="A.custHist('${c.id}')">History</button> <button class="${BG}" title="Edit" onclick="A.partyEdit('customers','${c.id}')" ${canImport('customers') ? '' : 'hidden'}>✏️</button>${can('canDeleteRecords') ? ` <button class="${BR}" onclick="A.del('customers','${c.id}')">🗑</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="text-center text-slate-400 py-6">No customers</td></tr>';
 }
 A.dueQ = v => { S.dueQ = v; const q = v.toLowerCase(); $('#dueBody').innerHTML = dueRows(S.customers.filter(c => !q || (c.name + c.phone).toLowerCase().includes(q)).sort((a, b) => num(b.due) - num(a.due))); };
-A.collectForm = id => { const c = S.customers.find(x => x.id === id); modal('Collect Due — ' + esc(c.name), `<div class="space-y-3"><div class="text-sm">Pending: <b class="text-red-600">${money(c.due)}</b></div><div><label class="${LBL}">Amount ₹ (partial or full)</label><input id="cd_a" type="number" class="${IN}" value="${num(c.due)}"></div><div><label class="${LBL}">Mode</label><select id="cd_m" class="${IN}"><option>Cash</option><option>UPI</option><option>Card</option></select></div><div><label class="${LBL}">Payment date</label><input id="cd_d" type="date" class="${IN}" value="${today()}"></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BGR}" onclick="A.collectSave('${id}')">Collect</button></div>`); };
+A.collectForm = id => { const c = S.customers.find(x => x.id === id); modal('Collect Due — ' + esc(c.name), `<div class="space-y-3"><div class="text-sm">Pending: <b class="text-red-600">${money(c.due)}</b></div><div><label class="${LBL}">Amount ₹ (partial or full)</label><input id="cd_a" type="number" class="${IN}" value="${num(c.due)}"></div><div><label class="${LBL}">Mode</label><select id="cd_m" class="${IN}"><option>Cash</option><option>UPI</option><option>Card</option></select></div><div><label class="${LBL}">Payment date</label><input id="cd_d" type="date" class="${IN}" value="${today()}"></div><div><button class="${BG}" onclick="A.custHist('${id}')">🕘 Payment History</button></div></div><div class="flex justify-end gap-2 mt-4"><button class="${BG}" onclick="A.closeModal()">Cancel</button><button class="${BGR}" onclick="A.collectSave('${id}')">Collect</button></div>`); };
 A.collectSave = id => run(async () => {
   if (!can('canCollectDue')) throw new Error('No permission'); const c = S.customers.find(x => x.id === id), a = num(val('cd_a'));
   if (a <= 0 || a > num(c.due)) throw new Error('Amount must be between 1 and ' + c.due);
@@ -3414,10 +3417,10 @@ document.addEventListener('input', e => { if (e.target && (e.target.id === 'posQ
 
 /* ---------- invoice printing through a hidden frame (works on phones and when the page is busy) ---------- */
 function printViaFrame(html, fmt) {
-  const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
+  const f = document.createElement('iframe'), pw = { '58': '58mm', '80': '80mm' }[normPaper(fmt)] || '210mm'; f.style.cssText = `position:fixed;right:0;bottom:0;width:${pw};height:1px;border:0;opacity:0;pointer-events:none`; document.body.appendChild(f);
   const d = f.contentWindow.document, css = [...document.querySelectorAll('style')].map(x => x.textContent).join('\n');
   d.open(); d.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><style>${css}</style><style>${pageRule(fmt)}#printArea{display:block!important}html,body{background:#fff!important}</style></head><body><div id="printArea">${html}</div></body></html>`); d.close();
-  setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { console.error(e); printHTML(html, fmt); } setTimeout(() => f.remove(), 60000); }, 350);
+  waitPrintReady(d, f.contentWindow).then(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { console.error(e); printHTML(html, fmt); } setTimeout(() => f.remove(), 60000); });
 }
 A.printSale = (id, fmt) => {
   const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize();
@@ -4374,3 +4377,157 @@ A.phRange = r => { const t = today(); if (r === 'today') { PH.from = PH.to = t; 
 A.phEdit = id => { A.closeModal(); A.peEdit(id); };
 A.phDel = id => { PH.back = true; A.peDel(id); setTimeout(() => { if (PH.back && !$('#modal')) A.purHist(); PH.back = false; }, 1000); };
 A.peRecent = () => A.purHist();
+
+
+/* =====================================================================
+   UPDATE 10 — payment-history date filters • searchable pickers • barcode qty • collapsible online orders
+               • thermal print parity • Print-UPI-QR switch
+   (Purchase Entry "Customize Columns" was already present: ⚙ button → A.peCols → colPanel('pur'), saved per store in
+    localStorage "rak_purchase_cols_<storeId>" — show/hide, drag or ▲▼ reorder, Reset, Fixed columns.)
+   ===================================================================== */
+
+/* ---------- 7 + 8. thermal print CSS, print-ready wait, UPI-QR switch ---------- */
+{
+  const st = document.createElement('style');
+  st.textContent = `
+  .rcpt{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1;box-sizing:content-box;max-width:100%;overflow:visible}
+  .rcpt>div{overflow:visible}
+  .rcpt .qr svg,.rcpt .qr img,.rcpt .qr canvas{display:block;width:100%;height:auto;image-rendering:pixelated}
+  .qrTg .qsw{display:inline-block;width:34px;height:18px;border-radius:999px;position:relative;vertical-align:middle;transition:background .15s}
+  .qrTg .qsw:after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+  .qrTg.on .qsw{background:#059669}.qrTg.on .qsw:after{left:18px}.qrTg.off .qsw{background:#94a3b8}
+  .spx-list{background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);overflow-y:auto}
+  .spx-row{padding:8px 12px;border-bottom:1px solid #f1f5f9;cursor:pointer;display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:14px}
+  .spx-row:hover,.spx-row.hi{background:#e0e7ff}
+  @media print{
+    html,body{height:auto!important;overflow:visible!important}
+    #printArea{overflow:visible!important}
+    #printArea .rcpt{box-sizing:content-box;margin:0 auto!important;padding:2mm 1mm 8mm 1mm!important;overflow:visible!important}
+    #printArea .rcpt>div{overflow:visible!important}
+    #printArea .rcpt .qr{width:26mm;margin:2mm auto}
+  }`;
+  document.head.appendChild(st);
+}
+/* wait until every QR / barcode <img>, <canvas> or <svg> inside the print document has really rendered, then fonts, then two frames */
+function waitPrintReady(doc, win, maxMs = 3500) {
+  win = win || window; const t0 = Date.now();
+  return new Promise(res => {
+    let done = false; const fin = () => { if (!done) { done = true; res(); } };
+    const settle = () => { try { Promise.resolve(doc.fonts && doc.fonts.ready).catch(() => { }).then(() => { try { win.requestAnimationFrame(() => win.requestAnimationFrame(() => setTimeout(fin, 150))); } catch (e) { } setTimeout(fin, 700); }); } catch (e) { setTimeout(fin, 300); } };
+    const check = () => {
+      const root = doc.getElementById('printArea') || doc.body;
+      const media = [...root.querySelectorAll('img,canvas')];
+      const ok = media.every(el => el.tagName === 'IMG' ? el.complete : (el.width > 0 && el.height > 0)) && [...root.querySelectorAll('.qr')].every(q => q.querySelector('svg,img,canvas'));
+      if (ok || Date.now() - t0 > maxMs) return settle();
+      setTimeout(check, 60);
+    };
+    check();
+  });
+}
+const QRK = () => 'rak_print_qr_' + (SID || 'x');
+const qrOn = () => LS.get(QRK(), true) !== false;
+const qrSwitchHTML = () => { const on = qrOn(); return `<button type="button" role="switch" aria-checked="${on}" class="qrTg ${on ? 'on' : 'off'} inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-semibold ${on ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-slate-100 border-slate-300 text-slate-600'}" onclick="A.qrToggle()">🔳 Print UPI QR: ${on ? 'ON' : 'OFF'} <span class="qsw"></span></button>`; };
+A.qrToggle = () => {
+  LS.set(QRK(), !qrOn());
+  document.querySelectorAll('.qrTg').forEach(b => { b.outerHTML = qrSwitchHTML(); });
+  const ip = $('#ipPrevBox'); if (ip && IPV.id) { const s = getSale(IPV.id); if (s) ip.innerHTML = invoiceHTML(s, val('ip_f') || paperSize()); }
+  const pp = $('#psPrevBox'); if (pp) pp.innerHTML = invoiceHTML(demoSale(), paperSize());
+  toast('UPI QR on invoices: ' + (qrOn() ? 'ON' : 'OFF'), 'info');
+};
+
+/* ---------- 9 + 4. searchable click-to-select pickers (name / phone / due) ---------- */
+const SPK = {};
+const spMatch = (it, q) => {
+  q = String(q || '').trim().toLowerCase().replace(/,/g, ''); if (!q) return true;
+  const d = num(it.due), hay = [it.name, it.phone, d ? String(d) : '', d ? String(Math.round(d)) : '', d ? money(d).replace(/,/g, '') : ''].join(' ').toLowerCase();
+  return q.split(/\s+/).every(w => hay.includes(w));
+};
+const spCur = key => { const c = SPK[key]; if (!c) return ''; const v = c.value(), it = v ? c.items().find(x => x.id === v) : null; return it ? it.name : (c.none || ''); };
+function spBox(key, cfg) {
+  SPK[key] = { ...cfg, shown: [], hi: -1 };
+  return `<div class="relative ${cfg.cls || ''}"><input id="spx_${key}" class="${IN} !py-1.5" autocomplete="off" placeholder="${esc(cfg.ph || 'Search name or phone…')}" value="${esc(spCur(key))}" onfocus="A.spOpen('${key}')" oninput="A.spType('${key}',this.value)" onkeydown="A.spKey(event,'${key}')" onblur="A.spBlur('${key}')"><div id="spl_${key}" class="spx-list hidden"></div></div>`;
+}
+function spRender(key, q) {
+  const c = SPK[key], l = $('#spl_' + key); if (!c || !l) return;
+  const rows = []; if (c.none && (!String(q || '').trim() || c.none.toLowerCase().includes(String(q).trim().toLowerCase()))) rows.push({ id: '', name: c.none, phone: '', _none: true });
+  c.items().filter(it => spMatch(it, q)).slice(0, 60).forEach(it => rows.push(it));
+  c.shown = rows; c.hi = rows.length ? 0 : -1;
+  l.innerHTML = rows.length ? rows.map((it, i) => `<div class="spx-row ${i === 0 ? 'hi' : ''}" onmousedown="event.preventDefault();A.spPick('${key}',${i})"><span class="min-w-0"><b>${esc(it.name)}</b>${it.phone ? ` <span class="text-xs text-slate-500">${esc(it.phone)}</span>` : ''}</span><span class="text-xs shrink-0">${it._none ? '' : (c.sub ? c.sub(it) : '')}</span></div>`).join('') : '<div class="p-3 text-sm text-slate-400">No match — try another name / phone / amount</div>';
+}
+function spShow(key) {
+  const i = $('#spx_' + key), l = $('#spl_' + key); if (!i || !l) return;
+  const r = i.getBoundingClientRect(), below = window.innerHeight - r.bottom - 10, up = below < 170 && r.top > below;
+  Object.assign(l.style, { position: 'fixed', left: r.left + 'px', width: Math.max(r.width, 220) + 'px', zIndex: 80, maxHeight: Math.max(120, Math.min(300, (up ? r.top : below) - 8)) + 'px', top: up ? '' : (r.bottom + 2) + 'px', bottom: up ? (window.innerHeight - r.top + 2) + 'px' : '' });
+  l.classList.remove('hidden');
+}
+const spHideAll = () => document.querySelectorAll('.spx-list').forEach(l => l.classList.add('hidden'));
+A.spOpen = key => { const i = $('#spx_' + key); if (!i) return; try { i.select(); } catch (e) { } spRender(key, ''); spShow(key); };
+A.spType = (key, v) => { spRender(key, v); spShow(key); };
+A.spPick = (key, idx) => {
+  const c = SPK[key], it = c && c.shown[idx]; if (!c || !it) return;
+  const l = $('#spl_' + key); if (l) l.classList.add('hidden');
+  const i = $('#spx_' + key); if (i) { i.value = it._none ? (c.none || '') : it.name; i.blur(); }
+  c.onPick(it.id);
+};
+A.spBlur = key => setTimeout(() => { const l = $('#spl_' + key); if (l) l.classList.add('hidden'); const i = $('#spx_' + key); if (i && document.activeElement !== i) i.value = spCur(key); }, 150);
+A.spKey = (e, key) => {
+  const c = SPK[key], l = $('#spl_' + key); if (!c || !l) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); if (l.classList.contains('hidden')) { spRender(key, e.target.value === spCur(key) ? '' : e.target.value); spShow(key); return; }
+    if (!c.shown.length) return; c.hi = e.key === 'ArrowDown' ? Math.min(c.shown.length - 1, c.hi + 1) : Math.max(0, c.hi - 1);
+    [...l.querySelectorAll('.spx-row')].forEach((r, i) => { r.classList.toggle('hi', i === c.hi); if (i === c.hi) r.scrollIntoView({ block: 'nearest' }); });
+  } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (!l.classList.contains('hidden') && c.hi >= 0) A.spPick(key, c.hi); }
+  else if (e.key === 'Escape') { l.classList.add('hidden'); e.target.value = spCur(key); e.target.blur(); }
+};
+document.addEventListener('scroll', e => { const t = e.target; if (t && t.closest && t.closest('.spx-list')) return; spHideAll(); }, true);
+window.addEventListener('resize', spHideAll);
+const spSupSub = s => num(s.due) ? `<span class="text-red-600 font-semibold">we owe ${money(s.due)}</span>` : '';
+const spCustSub = c => num(c.due) ? `<span class="text-red-600 font-semibold">due ${money(c.due)}</span>` : '';
+const spSuppliers = () => [...S.suppliers].sort((a, b) => String(a.name).localeCompare(String(b.name))).map(s => ({ id: s.id, name: s.name || '', phone: s.phone || '', due: s.balance }));
+const spCustomers = () => [...S.customers].sort((a, b) => String(a.name).localeCompare(String(b.name))).map(c => ({ id: c.id, name: c.name || '', phone: c.phone || '', due: c.due }));
+/* POS Billing → Customer */
+const posCustPicker = () => spBox('poscust', { none: 'CASH (Walk-in)', ph: 'Search customer — name or phone', cls: 'mb-1.5', items: spCustomers, value: () => S.pos.cust, sub: spCustSub, onPick: id => A.posSet('cust', id) });
+/* Purchase Entry → Supplier */
+const peSupPicker = () => spBox('pesup', { ph: '— Select supplier — (type name or phone)', cls: 'mb-1.5', items: spSuppliers, value: () => PE.supplier, sub: spSupSub, onPick: id => { PE.supplier = id; } });
+/* Dashboard → Supplier Payment / Customer Payment Receive */
+const qkPicker = kind => {
+  const sup = kind === 'sup';
+  return `<input type="hidden" id="qk_s" value=""><div class="text-xs text-slate-500 mb-1">Type a name, phone number or due amount — then click the party</div>` +
+    spBox('qk', { ph: sup ? 'Search supplier — name, phone or balance' : 'Search customer — name, phone or due', items: () => sup ? spSuppliers() : spCustomers().filter(c => num(c.due) > 0), value: () => val('qk_s'), sub: sup ? spSupSub : spCustSub, onPick: id => { const h = $('#qk_s'); if (h) h.value = id; setTimeout(() => { const b = $('#qkGoBtn'); if (b) b.focus(); }, 30); } });
+};
+
+/* ---------- 1 + 2. payment history with From / To date filter ---------- */
+const PHD = {};
+const phdF = (t, id) => PHD[t + '|' + id] || (PHD[t + '|' + id] = { from: '', to: '' });
+const phdOk = (d, f) => { let lo = f.from, hi = f.to; if (lo && hi && lo > hi) [lo, hi] = [hi, lo]; d = String(d || ''); return (!lo || d >= lo) && (!hi || d <= hi); };
+const phdBar = (t, id) => { const f = phdF(t, id), I = `${IN} !py-1`; return `<div class="flex flex-wrap items-end gap-2 mb-2 p-2 rounded-xl bg-slate-50 border"><div><label class="${LBL}">From date</label><input id="phd_from" type="date" class="${I}" value="${esc(f.from)}" oninput="A.phdSet('${t}','${id}','from',this.value)" onchange="A.phdSet('${t}','${id}','from',this.value)"></div><div><label class="${LBL}">To date</label><input id="phd_to" type="date" class="${I}" value="${esc(f.to)}" oninput="A.phdSet('${t}','${id}','to',this.value)" onchange="A.phdSet('${t}','${id}','to',this.value)"></div><button class="${BG} !py-1" onclick="A.phdRange('${t}','${id}','today')">Today</button><button class="${BG} !py-1" onclick="A.phdRange('${t}','${id}','month')">This month</button><button class="${BG} !py-1" onclick="A.phdRange('${t}','${id}','all')">All</button></div>`; };
+const phdLbl = f => f.from || f.to ? `${f.from || '…'} → ${f.to || '…'}` : 'All dates';
+const supPayList = id => { const f = phdF('sup', id); return S.supPays.filter(p => p.supplierId === id && phdOk(p.date || dkey(p.ts), f)).sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.ts - a.ts); };
+const supPaySumHTML = id => { const l = supPayList(id), all = S.supPays.filter(p => p.supplierId === id), f = phdF('sup', id); return `<div class="grid grid-cols-3 gap-2 text-center text-xs"><div class="rounded-lg bg-slate-50 border py-1.5"><div class="text-slate-500">Payments (${esc(phdLbl(f))})</div><b class="text-base">${l.length}</b></div><div class="rounded-lg bg-emerald-50 border border-emerald-200 py-1.5"><div class="text-slate-500">Paid in this range</div><b class="text-base text-emerald-700">${money(sum(l, p => p.amount))}</b></div><div class="rounded-lg bg-sky-50 border border-sky-200 py-1.5"><div class="text-slate-500">Paid — all time</div><b class="text-base text-sky-700">${money(sum(all, p => p.amount))}</b></div></div>`; };
+const supPayRowsHTML = id => { const l = supPayList(id); return l.map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.mode)}</td><td>${esc(p.ref || '')}</td><td class="font-semibold">${money(p.amount)}</td><td class="whitespace-nowrap">${isOwner() ? `<button class="${BG} !py-0.5" onclick="A.payEditH('sup','${p.id}','${id}')">✏️</button> <button class="${BR} !py-0.5" onclick="A.payDelH('sup','${p.id}','${id}')">🗑</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="5" class="text-center py-4 text-slate-400">${phdF('sup', id).from || phdF('sup', id).to ? 'No payments in this date range' : 'No payments yet'}</td></tr>`; };
+A.supPayHist = sid => {
+  const s = S.suppliers.find(x => x.id === sid); if (!s) return; PAYCTX = null;
+  modal('🕘 Payment history — ' + esc(s.name), `<div class="flex flex-wrap items-center justify-between gap-2 mb-2"><div class="text-sm">We owe: <b class="${num(s.balance) > 0 ? 'text-red-600' : 'text-emerald-700'}">${money(s.balance)}</b></div><div class="flex gap-2"><button class="${BP} !py-1" onclick="A.supPayForm('${sid}')">+ Payment</button>${isOwner() ? `<button class="${BR} !py-1" onclick="A.payDelDate('sup','${sid}')">🗓 Delete by date</button>` : ''}</div></div>${phdBar('sup', sid)}<div id="sph_sum" class="mb-2">${supPaySumHTML(sid)}</div>
+  <div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Mode</th><th>Reference</th><th>Amount</th><th></th></tr></thead><tbody id="sph_body">${supPayRowsHTML(sid)}</tbody></table></div>`, true);
+};
+const custHistEntries = id => {
+  const f = phdF('due', id);
+  return [...S.sales.filter(s => s.customerId === id).map(s => ({ ts: s.ts, d: s.date || dkey(s.ts), t: 'Bill ' + s.no + ' (' + money(s.total) + ')', due: num(s.payments?.due), paid: 0 })), ...S.duePays.filter(p => p.customerId === id).map(p => ({ ts: p.ts, id: p.id, date: p.date, d: p.date || dkey(p.ts), t: 'Payment received (' + p.mode + ')', due: 0, paid: p.amount }))].filter(x => phdOk(x.d, f)).sort((a, b) => b.ts - a.ts);
+};
+const custHistSumHTML = id => { const e = custHistEntries(id), pays = e.filter(x => x.id), f = phdF('due', id); return `<div class="grid grid-cols-3 gap-2 text-center text-xs"><div class="rounded-lg bg-slate-50 border py-1.5"><div class="text-slate-500">Entries (${esc(phdLbl(f))})</div><b class="text-base">${e.length}</b></div><div class="rounded-lg bg-red-50 border border-red-200 py-1.5"><div class="text-slate-500">Due added (bills)</div><b class="text-base text-red-600">${money(sum(e, x => x.due))}</b></div><div class="rounded-lg bg-emerald-50 border border-emerald-200 py-1.5"><div class="text-slate-500">Received (${pays.length} payment${pays.length === 1 ? '' : 's'})</div><b class="text-base text-emerald-700">${money(sum(pays, x => x.paid))}</b></div></div>`; };
+const custHistRowsHTML = id => custHistEntries(id).map(x => `<tr><td>${x.date ? esc(x.date) : fdt(x.ts)}</td><td>${esc(x.t)}</td><td class="text-red-600">${x.due ? money(x.due) : ''}</td><td class="text-emerald-600">${x.paid ? money(x.paid) : ''}</td><td class="whitespace-nowrap">${x.id && isOwner() ? `<button class="${BG} !py-0.5" title="Edit payment" onclick="A.payEditH('due','${x.id}','${id}')">✏️</button> <button class="${BR} !py-0.5" title="Delete payment" onclick="A.payDelH('due','${x.id}','${id}')">🗑</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="5" class="text-center py-4 text-slate-400">${phdF('due', id).from || phdF('due', id).to ? 'No history in this date range' : 'No history'}</td></tr>`;
+A.custHist = id => {
+  const c = S.customers.find(x => x.id === id); if (!c) return; PAYCTX = null;
+  modal('History — ' + esc(c.name), `<div class="flex flex-wrap items-center justify-between gap-2 mb-2"><div class="text-sm">Current due: <b class="${num(c.due) > 0 ? 'text-red-600' : 'text-emerald-700'}">${money(c.due)}</b></div>${isOwner() ? `<button class="${BR} !py-1" onclick="A.payDelDate('due','${id}')">🗓 Delete payments by date</button>` : ''}</div>${phdBar('due', id)}<div id="sph_sum" class="mb-2">${custHistSumHTML(id)}</div>
+  <div class="scroll-x"><table class="tbl"><thead><tr><th>Date</th><th>Details</th><th>Due added</th><th>Paid</th><th></th></tr></thead><tbody id="sph_body">${custHistRowsHTML(id)}</tbody></table></div>`, true);
+};
+const phdRefresh = (t, id) => { const sm = $('#sph_sum'), b = $('#sph_body'); if (sm) sm.innerHTML = t === 'sup' ? supPaySumHTML(id) : custHistSumHTML(id); if (b) b.innerHTML = t === 'sup' ? supPayRowsHTML(id) : custHistRowsHTML(id); };
+A.phdSet = (t, id, k, v) => { phdF(t, id)[k] = /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; phdRefresh(t, id); };
+A.phdRange = (t, id, r) => { const f = phdF(t, id), d = today(); if (r === 'today') { f.from = f.to = d; } else if (r === 'month') { f.from = d.slice(0, 8) + '01'; f.to = d; } else { f.from = f.to = ''; } const a = $('#phd_from'), b = $('#phd_to'); if (a) a.value = f.from; if (b) b.value = f.to; phdRefresh(t, id); };
+
+/* ---------- 3. barcode print: quantity stepper (default copies = 1, nothing is auto-selected) ---------- */
+A.bcQty = (i, d) => { const r = bcState().lines[i]; if (!r) return; r.copies = Math.max(0, Math.min(500, Math.floor(num(r.copies)) + d)); if ($('#bcLines')) $('#bcLines').innerHTML = bcLinesHTML(); bcRefresh(); };
+
+/* ---------- 6. online orders: collapsed cards, click header to expand / collapse ---------- */
+const ORDO = {};
+A.ordTog = id => { ORDO[id] = !ORDO[id]; const b = $('#ordb_' + id), c = $('#ordc_' + id); if (b) b.classList.toggle('hidden', !ORDO[id]); if (c) c.textContent = ORDO[id] ? '▲' : '▼'; };
