@@ -121,8 +121,8 @@ const DEF_PS = { paper: '', header: '', footer: 'Thank You! Visit Again', autoPr
 /* print settings live in ONE object (PS) but are stored in two independent keys: rak_print_invoice (invoice) and rak_print_barcode (barcode);
    the legacy key "printSettings" is still written so older code / devices keep working. Every save goes through LS.set → psSplitSave. */
 const PS_INV_KEYS = ['paper', 'autoPrint', 'header', 'footer', 'nameSize', 'nameAlign'];
-function psSplitSave(v) { try { const inv = {}, bc = {}; Object.keys(v || {}).forEach(k => { (PS_INV_KEYS.includes(k) ? inv : bc)[k] = v[k]; }); localStorage.setItem('rak_print_invoice', JSON.stringify(inv)); localStorage.setItem('rak_print_barcode', JSON.stringify(bc)); } catch (e) { } }
-let PS = { ...DEF_PS, ...LS.get('printSettings', {}), ...LS.get('rak_print_invoice', {}), ...LS.get('rak_print_barcode', {}) }; PS.bcFields = { ...DEF_PS.bcFields, ...(PS.bcFields || {}) };
+function psSplitSave(v) { try { const inv = {}, bc = {}; Object.keys(v || {}).forEach(k => { (PS_INV_KEYS.includes(k) ? inv : bc)[k] = v[k]; }); localStorage.setItem('rak_print_invoice', JSON.stringify(inv)); localStorage.setItem('rak_print_barcode', JSON.stringify(bc)); let u = {}; try { u = JSON.parse(localStorage.getItem('rak_unified_config')) || {}; } catch (e) { } u.v = 1; u.ts = Date.now(); u.print = v; localStorage.setItem('rak_unified_config', JSON.stringify(u)); } catch (e) { } }
+let PS = { ...DEF_PS, ...LS.get('printSettings', {}), ...LS.get('rak_print_invoice', {}), ...LS.get('rak_print_barcode', {}), ...((LS.get('rak_unified_config', {}) || {}).print || {}) }; PS.bcFields = { ...DEF_PS.bcFields, ...(PS.bcFields || {}) };
 const VIEW = { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false, netpre: false, bar: false, total: true, profit: false, order: [], fixed: 0, ...LS.get('posView', {}) };   // POS "Display" tick marks
 const normPaper = f => ({ thermal: '80', '80': '80', '58': '58', a4: 'a4', a5: 'a5' }[String(f).toLowerCase()] || '80');
 const paperSize = () => normPaper(PS.paper || S.settings.invoiceFormat);
@@ -367,7 +367,7 @@ function startApp() {
   else {
     [['items', 'items'], ['customers', 'customers'], ['suppliers', 'suppliers'], ['sales', 'sales'], ['returns', 'returns'], ['purchases', 'purchases'], ['expenses', 'expenses'], ['online_orders', 'orders'], ['users', 'users'], ['dues_payments', 'duePays'], ['supplier_payments', 'supPays'], ['cash', 'cash'], ['return_requests', 'retReqs'], ['delivery_settlements', 'settles']].forEach(([n, k]) => listen(n, k));
     waStoreListen();
-    dunsubs.push(onSnapshot(sdoc('meta', 'settings'), d => { S.settings = { ...DEF_SETTINGS, ...(d.data() || {}) }; try { localStorage.setItem('storeCache', JSON.stringify({ storeName: S.settings.storeName })); } catch (e) { } S.loaded.settings = true; applyBiz(); refresh(); }));
+    dunsubs.push(onSnapshot(sdoc('meta', 'settings'), d => { S.settings = { ...DEF_SETTINGS, ...(d.data() || {}) }; cfgOverlay(d.data() || {}); try { localStorage.setItem('storeCache', JSON.stringify({ storeName: S.settings.storeName })); } catch (e) { } S.loaded.settings = true; applyBiz(); refresh(); }));
   }
   renderShell();
 }
@@ -754,7 +754,7 @@ A.adjSave = id => run(async () => {
 let pageStyle;
 const pageRule = f => { const p = normPaper(f); return p === '58' || p === '80' ? '@page{margin:0}@media print{html,body{width:' + p + 'mm!important;min-width:0!important;margin:0!important;padding:0!important;overflow:visible!important}}' : p === 'a5' ? '@page{size:A5;margin:8mm}' : '@page{size:A4;margin:10mm}'; };
 function printHTML(html, fmt, noPrint, pageCss) {
-  $('#printArea').innerHTML = html;
+  const pa = $('#printArea'); pa.innerHTML = ''; pa.innerHTML = html;               // reset first: nothing of a previous receipt can remain
   if (!pageStyle) { pageStyle = document.createElement('style'); document.head.appendChild(pageStyle); }
   pageStyle.textContent = pageCss || pageRule(fmt);
   if (!noPrint) {                                                   // print only after every image (QR / barcode / logo) has really loaded
@@ -1279,7 +1279,7 @@ function billQR(s) {
     const text = upi ? `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(st.storeName || '')}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + s.no)}` : `${st.storeName}\nBill: ${s.no}\nAmount: Rs. ${amt.toFixed(2)}`;
     const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = '';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
-    return { img: `<img alt="QR" style="display:block;width:100%" src="${q.createDataURL(6, 12)}">`, svg: `<svg xmlns="http://www.w3.org/2000/svg" style="display:block;width:100%;height:auto" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`, label: upi ? (due > 0 ? 'Scan to pay due ' : 'Scan to pay ') + money(amt) + ' (UPI)' : 'Scan to see bill amount ' + money(amt) };
+    return { png: qrPngImg(q, n), img: `<img alt="QR" style="display:block;width:100%" src="${q.createDataURL(6, 12)}">`, svg: `<svg xmlns="http://www.w3.org/2000/svg" style="display:block;width:100%;height:auto" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`, label: upi ? (due > 0 ? 'Scan to pay due ' : 'Scan to pay ') + money(amt) + ' (UPI)' : 'Scan to see bill amount ' + money(amt) };
   } catch (e) { console.error(e); return qrFallback(s); }
 }
 const qrBlock = (s, th) => { const q = billQR(s); return q ? `<div style="text-align:center;margin:6px 0"><div style="width:${th ? 100 : 120}px;margin:0 auto">${q.svg}</div><div style="font-size:${th ? 10 : 12}px">${esc(q.label)}</div></div>` : ''; };
@@ -1301,7 +1301,7 @@ function thermalHTML(s, p) {
   const W = C === 32 ? [8, 5, 9, 10] : [14, 6, 10, 12];             // item indent, qty, rate, amount
   const cols = (a, q, r, m, cls) => { const t = a.padEnd(W[0]).slice(0, W[0]) + [[q, W[1]], [r, W[2]], [m, W[3]]].map(([v, w]) => ' ' + String(v).padStart(w - 1)).join(''); add(t, cls); };
   const n2 = v => num(v).toFixed(2), net = l => Math.max(0, num(l.price) * l.qty - num(l.disc));
-  out.push(`<div class="rcpt-name" style="white-space:normal;word-break:break-word;display:block;width:100%;box-sizing:border-box;font-weight:800;font-size:${num(PS.nameSize) || 100}%;text-align:${nameAl()}">${esc(st.storeName)}</div>`); [...hdrLines(), st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(x => x && !/thank\s*you/i.test(x)).forEach(x => mid(x));
+  if (invName()) out.push(`<div class="rcpt-name" style="white-space:normal;word-break:break-word;display:block;width:100%;box-sizing:border-box;font-weight:800;font-size:${num(PS.nameSize) || 100}%;text-align:${nameAl()}">${esc(invName())}</div>`); [...hdrLines(), st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(x => x && !/thank\s*you/i.test(x)).forEach(x => mid(x));
   line(); left('Bill No: ' + s.no, 'b'); left('Date: ' + rdate(s.ts)); left('Customer: ' + (s.customerName || 'Walk-in') + (s.customerPhone ? ' (' + s.customerPhone + ')' : '')); if (s.customerPin) left('PIN: ' + s.customerPin);
   line(); cols('Item', 'Qty', 'Rate', 'Amount', 'b'); line();
   s.lines.forEach((l, i) => {
@@ -1320,11 +1320,14 @@ function thermalHTML(s, p) {
   row('Total Paid', rs(paid), 'b'); row('Due / Balance', rs(due), due > 0 ? 'b' : '');
   if (prevOn(s)) { line(); row('Current Bill Amount', rs(s.total)); row('Previous Due', rs(s.prevDue), 'b'); row('Total Payable', rs(num(s.total) + num(s.prevDue)), 'b'); }
   if (T.saved > 0) { line('*'); mid('YOU SAVED ' + rs(T.saved), 'b'); line('*'); }
-  const q = billQR(s);
-  if (q) { out.push(`<div class="qr">${q.svg}</div>`); mid(q.label); }
   if (bankLines().length) { line(); mid('BANK DETAILS', 'b'); bankLines().forEach(x => left(x)); }
-  line(); out.push('<div class="inv-foot">'); footLines().forEach(x => mid(x.text, x.bold ? 'b' : '')); out.push('</div>');
-  return `<div class="inv rcpt rcpt-${p}">${out.join('')}</div>`;
+  line(); out.push('<div class="inv-foot">');
+  const fl = footLines(), q = billQR(s);
+  fl.filter(x => !x.tail).forEach(x => mid(x.text));                                               // exchange policy / notes
+  if (q) { out.push(`<div class="qr" style="width:130px;margin:2mm auto;image-rendering:pixelated;filter:contrast(150%)">${q.png || q.svg}</div>`); mid(q.label); }   // QR sits right above "Thank you"
+  fl.filter(x => x.tail).forEach(x => mid(x.text, x.bold ? 'b' : ''));                              // thank-you line is always last
+  out.push('</div>');
+  return `<div class="rcpt-sheet"><div class="inv rcpt rcpt-${p}">${out.join('')}</div><div class="rcpt-feed"></div></div>`;
 }
 function invoiceHTML(s, fmt) {
   if (['58', '80'].includes(normPaper(fmt))) return thermalHTML(s, normPaper(fmt));
@@ -1341,7 +1344,7 @@ function invoiceHTML(s, fmt) {
   else if (p === '80') items = `<table style="width:100%;table-layout:fixed;border-collapse:collapse"><colgroup><col style="width:42%"><col style="width:13%"><col style="width:20%"><col style="width:25%"></colgroup><thead><tr style="border-bottom:1px solid #000"><th>Item</th><th class="c">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${s.lines.map(l => { const sub = [V.mrp && num(l.mrp) ? 'MRP ' + n2(l.mrp) : '', V.disc && num(l.disc) ? 'Disc ' + n2(l.disc) : ''].filter(Boolean).join(' | ');
     return `<tr><td style="word-break:break-word"><b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td><td class="r">${n2(l.price)}</td><td class="r"><b>${n2(net(l))}</b></td></tr>${sub ? `<tr><td colspan="4" style="font-size:${FS - 1.5}px;border-bottom:1px dotted #888;padding-bottom:3px">${sub}</td></tr>` : ''}`; }).join('')}</tbody></table>`;
   else items = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="width:5%">#</th><th>Item / Description</th><th class="c">Qty</th>${V.mrp ? '<th class="r">MRP</th>' : ''}${V.sell ? '<th class="r">Rate</th>' : ''}${V.disc ? '<th class="r">Discount</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${s.lines.map((l, i) => `<tr><td>${i + 1}</td><td style="word-break:break-word">${img(l)}<b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}${l.hsn ? ' • HSN ' + esc(l.hsn) : ''}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? n2(l.mrp) : '-'}</td>` : ''}${V.sell ? `<td class="r">${n2(l.price)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? n2(l.disc) : '-'}</td>` : ''}<td class="r"><b>${n2(net(l))}</b></td></tr>`).join('')}</tbody></table>`;
-  const head = `<div style="text-align:center;padding-top:1mm"><div style="font-size:${(th ? FS + 3 : 22) * (num(PS.nameSize) || 100) / 100}px;text-align:${nameAl()};display:block;width:100%;font-weight:700;line-height:1.2">${esc(st.storeName)}</div>${hdrLines().map(x => `<div>${esc(x)}</div>`).join('')}${st.address ? `<div>${esc(st.address)}</div>` : ''}${st.phone ? `<div>Ph: ${esc(st.phone)}</div>` : ''}${st.gstin ? `<div>GSTIN: ${esc(st.gstin)}</div>` : ''}</div>`;
+  const head = `<div style="text-align:center;padding-top:1mm"><div style="font-size:${(th ? FS + 3 : 22) * (num(PS.nameSize) || 100) / 100}px;text-align:${nameAl()};display:block;width:100%;font-weight:700;line-height:1.2">${esc(invName())}</div>${hdrLines().map(x => `<div>${esc(x)}</div>`).join('')}${st.address ? `<div>${esc(st.address)}</div>` : ''}${st.phone ? `<div>Ph: ${esc(st.phone)}</div>` : ''}${st.gstin ? `<div>GSTIN: ${esc(st.gstin)}</div>` : ''}</div>`;
   const cust = `${esc(s.customerName || 'Walk-in')}${s.customerPhone ? ' (' + esc(s.customerPhone) + ')' : ''}`;
   const info = th ? `<div>Bill No: <b>${esc(s.no)}</b></div><div>Date: ${fdt(s.ts)}</div><div style="word-break:break-word">Customer: ${cust}</div>${s.customerPin ? `<div>PIN: ${esc(s.customerPin)}</div>` : ''}`
     : `<div style="display:flex;justify-content:space-between;gap:12px"><div>Bill No: <b>${esc(s.no)}</b><br>Date &amp; Time: ${fdt(s.ts)}</div><div style="text-align:right">Customer: <b>${cust}</b>${s.customerPin ? '<br>PIN: ' + esc(s.customerPin) : ''}</div></div>`;
@@ -1892,13 +1895,13 @@ PAGES.settings = () => {
   };
 };
 A.setSave = () => run(async () => {
-  const d = { storeName: val('s_name').trim() || 'My Store', tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), upiName: val('s_upin').trim(), upiFallback: val('s_upifb').trim(), upiFixedAmt: chk('s_upifx'), upiQr: S.upiQrDraft !== undefined ? S.upiQrDraft : (S.settings.upiQr || ''), pickup: chk('s_pk'), footer: val('s_ft'), bizType: bizKey(), bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim(), prevDueOn: chk('s_pdue'), allowInactivePos: chk('s_inpos') };
+  const d = { cfgTs: Date.now(), storeName: val('s_name').trim(), tagline: val('s_tag'), address: val('s_addr'), phone: val('s_ph'), email: val('s_em'), gstin: val('s_gst'), deliveryCharge: num(val('s_dc')), freeDelivery: num(val('s_fd')), whatsapp: val('s_wa').replace(/\D/g, ''), lowStock: num(val('s_ls')) || 5, invoiceFormat: val('s_fmt'), upiId: val('s_upi').trim(), upiName: val('s_upin').trim(), upiFallback: val('s_upifb').trim(), upiFixedAmt: chk('s_upifx'), upiQr: S.upiQrDraft !== undefined ? S.upiQrDraft : (S.settings.upiQr || ''), pickup: chk('s_pk'), footer: val('s_ft'), bizType: bizKey(), bankHolder: val('s_bk_hold').trim(), bankName: val('s_bk_name').trim(), bankAcc: val('s_bk_acc').trim(), bankIfsc: val('s_bk_ifsc').trim().toUpperCase(), showBank: chk('s_bk_show'), returnsOn: chk('s_ret'), returnDays: Math.max(1, num(val('s_retd')) || 7), returnPolicy: val('s_retp').trim(), prevDueOn: chk('s_pdue'), allowInactivePos: chk('s_inpos') };
   if (d.upiId && !/^[A-Za-z0-9._\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$/.test(d.upiId)) throw new Error('Enter a valid UPI ID, e.g. shop@upi');
   d.upiFallback.split(/[\n,;]+/).map(x => x.split('|')[0].trim()).filter(Boolean).forEach(x => { if (!/^[A-Za-z0-9._\-]{2,}@[A-Za-z][A-Za-z0-9.\-]{1,}$/.test(x)) throw new Error('Fallback UPI ID looks wrong: ' + x); });
   if (chk('s_bizcats')) d.categories = [...new Set([...(S.settings.categories || []), ...BIZ[d.bizType].cats])];
   await setDoc(sdoc('meta', 'settings'), d, { merge: true });
   await setDoc(sdoc('store_public', 'settings'), { storeName: d.storeName, tagline: d.tagline, address: d.address, phone: d.phone, deliveryCharge: d.deliveryCharge, freeDelivery: d.freeDelivery, pickup: d.pickup, whatsapp: d.whatsapp, returnsOn: d.returnsOn, returnDays: d.returnDays, returnPolicy: d.returnPolicy, bizType: d.bizType, upiId: d.upiId, upiName: d.upiName || d.storeName, upiQr: d.upiQr, upiFallback: d.upiFallback, upiFixedAmt: d.upiFixedAmt });
-  S.upiQrDraft = undefined; Object.assign(S.settings, d); applyBiz();
+  S.upiQrDraft = undefined; Object.assign(S.settings, d); cfgSaveStore(d); applyBiz();
   toast('Settings saved & store updated');
 });
 const COLS = ['items', 'customers', 'suppliers', 'sales', 'returns', 'purchases', 'expenses', 'online_orders', 'dues_payments', 'supplier_payments', 'cash', 'stock_log', 'users'];
@@ -3422,10 +3425,10 @@ document.addEventListener('input', e => { if (e.target && (e.target.id === 'posQ
 
 /* ---------- invoice printing through a hidden frame (works on phones and when the page is busy) ---------- */
 function printViaFrame(html, fmt) {
-  const f = document.createElement('iframe'), pw = { '58': '58mm', '80': '80mm' }[normPaper(fmt)] || '210mm'; f.style.cssText = `position:fixed;right:0;bottom:0;width:${pw};height:1px;border:0;opacity:0;pointer-events:none`; document.body.appendChild(f);
+  document.querySelectorAll('iframe[data-rakpf]').forEach(x => x.remove()); const f = document.createElement('iframe'), pw = { '58': '58mm', '80': '80mm' }[normPaper(fmt)] || '210mm'; f.setAttribute('data-rakpf', '1'); f.style.cssText = `position:fixed;right:0;bottom:0;width:${pw};height:1px;border:0;opacity:0;pointer-events:none`; document.body.appendChild(f);
   const d = f.contentWindow.document, css = [...document.querySelectorAll('style')].map(x => x.textContent).join('\n');
   d.open(); d.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><style>${css}</style><style>${pageRule(fmt)}#printArea{display:block!important}html,body{background:#fff!important}</style></head><body><div id="printArea">${html}</div></body></html>`); d.close();
-  waitPrintReady(d, f.contentWindow).then(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { console.error(e); printHTML(html, fmt); } setTimeout(() => f.remove(), 60000); });
+  waitPrintReady(d, f.contentWindow).then(() => { const rm = () => { try { f.remove(); } catch (e) { } }; try { f.contentWindow.addEventListener('afterprint', () => setTimeout(rm, 800)); f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { console.error(e); rm(); printHTML(html, fmt); } setTimeout(rm, 120000); });
 }
 A.printSale = (id, fmt) => {
   const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize();
@@ -4416,14 +4419,18 @@ A.peRecent = () => A.purHist();
 /* wait until every QR / barcode <img>, <canvas> or <svg> inside the print document has really rendered, then fonts, then two frames */
 function waitPrintReady(doc, win, maxMs = 4000) {
   win = win || window; const t0 = Date.now();
-  const imgOk = im => {
-    if (!im.complete) return false;
-    if (im.naturalWidth > 0) { if (!im.__dec) { im.__dec = 1; try { (im.decode ? im.decode() : Promise.resolve()).then(() => { im.__ok = 1; }, () => { im.__ok = 1; }); } catch (e) { im.__ok = 1; } } return !!im.__ok; }
-    return true;                                                               // failed to load → settled (hidden below)
-  };
+  const isQr = im => !!((im.closest && im.closest('.qr')) || /qr/i.test(im.alt || ''));
   const canvasOk = c => {
     if (!(c.width > 0 && c.height > 0)) return false;
     try { const x = c.getContext('2d'); if (!x) return true; const d = x.getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; } catch (e) { return true; }
+  };
+  const toImgs = root => [...root.querySelectorAll('canvas')].forEach(c => {          // a <canvas> may print blank → swap it for a PNG <img>
+    try { const im = doc.createElement('img'); im.alt = 'QR'; im.className = c.className; im.style.cssText = (c.getAttribute('style') || '') + ';display:block;image-rendering:pixelated'; im.src = c.toDataURL('image/png'); c.replaceWith(im); } catch (e) { }
+  });
+  const imgOk = im => {
+    if (!(im.complete === true)) return false;
+    if (im.naturalWidth > 0) { if (!im.__dec) { im.__dec = 1; try { (im.decode ? im.decode() : Promise.resolve()).then(() => { im.__ok = 1; }, () => { im.__ok = 1; }); } catch (e) { im.__ok = 1; } } return !!im.__ok; }
+    return !isQr(im);                                                                // a QR image must really have a width; other broken images are just skipped
   };
   return new Promise(res => {
     let done = false; const fin = () => { if (!done) { done = true; res(); } };
@@ -4432,9 +4439,11 @@ function waitPrintReady(doc, win, maxMs = 4000) {
       try { Promise.resolve(doc.fonts && doc.fonts.ready).catch(() => { }).then(() => { try { win.requestAnimationFrame(() => win.requestAnimationFrame(() => setTimeout(fin, 150))); } catch (e) { } setTimeout(fin, 700); }); } catch (e) { setTimeout(fin, 300); }
     };
     const check = () => {
-      const root = doc.getElementById('printArea') || doc.body;
-      const ok = [...root.querySelectorAll('img')].every(imgOk) && [...root.querySelectorAll('canvas')].every(canvasOk) && [...root.querySelectorAll('.qr')].every(q => q.querySelector('svg,img,canvas'));
-      if (ok || Date.now() - t0 > maxMs) return settle(root);
+      const root = doc.getElementById('printArea') || doc.body, late = Date.now() - t0 > maxMs;
+      const cv = [...root.querySelectorAll('canvas')], cvOk = cv.every(canvasOk);
+      if (cv.length && (cvOk || late)) toImgs(root);
+      const ok = cvOk && [...root.querySelectorAll('img')].every(imgOk) && [...root.querySelectorAll('.qr')].every(q => q.querySelector('svg,img,canvas'));
+      if (ok || late) return settle(root);
       setTimeout(check, 60);
     };
     check();
@@ -4616,12 +4625,12 @@ function psCollect(part = 'all') {
   }
 }
 const setSave0 = A.setSave;                                                      // store settings → Firestore (unchanged)
-A.setSave = () => { psCollect('all'); LS.set('printSettings', PS); bcApplyDefaults(); return setSave0(); };
+A.setSave = () => { psCollect('all'); { const sf = $('#s_fmt'); if (sf && psHas('ps_paper')) sf.value = PS.paper; } LS.set('printSettings', PS); bcApplyDefaults(); return setSave0(); };
 function psSaveCore(part) {
   psCollect(part); LS.set('printSettings', PS); if (part !== 'inv') bcApplyDefaults();
-  if ($('#s_name')) return setSave0();                                           // Settings page: one click saves store + print settings together
+  if ($('#s_name')) return A.setSave();                                           // Settings page: one click saves store + print settings together
   const p = $('#ps_policy');
-  if (p && p.value !== (S.settings.footer || '')) return run(async () => { await setDoc(sdoc('meta', 'settings'), { footer: p.value }, { merge: true }); S.settings.footer = p.value; toast('Print settings saved'); });
+  if (p && p.value !== (S.settings.footer || '')) return run(async () => { const ts = Date.now(); await setDoc(sdoc('meta', 'settings'), { footer: p.value, cfgTs: ts }, { merge: true }); S.settings.footer = p.value; S.settings.cfgTs = ts; cfgSaveStore({ ...S.settings, cfgTs: ts }); toast('Print settings saved'); });
   toast(part === 'inv' ? 'Invoice print settings saved' : part === 'bc' ? 'Barcode print settings saved' : 'Print settings saved');
 }
 A.psSave = silent => { if (silent === true) { psCollect('all'); LS.set('printSettings', PS); bcApplyDefaults(); return; } return psSaveCore('all'); };
@@ -4655,7 +4664,7 @@ printSettingsHTML = () => {
 /* ---------- 3. invoice header / footer / QR ---------- */
 const hdrKey = x => String(x ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 const hdrLines = () => {                                                         // header note + tagline: no blanks, no copy of the store name, no repeats
-  const st = S.settings, seen = new Set([hdrKey(st.storeName)]), out = [];
+  const st = S.settings, seen = new Set([hdrKey(invName())]), out = [];
   [PS.header, st.tagline].forEach(x => { const t = String(x ?? '').replace(/\s+/g, ' ').trim(), k = hdrKey(t); if (!t || /thank\s*you/i.test(t) || seen.has(k)) return; seen.add(k); out.push(t); });
   return out;
 };
@@ -4682,6 +4691,61 @@ function qrFallback(s) {                                                        
     #printArea .inv-bill.inv-a4{min-height:268mm}
     #printArea .inv-bill.inv-a5{min-height:188mm}
     #printArea .inv-bill .inv-foot{margin-top:auto;break-inside:avoid;page-break-inside:avoid}
+  }`;
+  document.head.appendChild(st);
+}
+
+
+/* =====================================================================
+   UPDATE 12 — thermal (58 / 80 mm) print fixes
+   1. store name printed once, no hard-coded fallback   2. one isolated, page-broken sheet per receipt (no leak into the next print)
+   3. crisp PNG UPI QR above the thank-you line, print waits until it is decoded   4. Save Settings / Save Print Settings share one stored config
+   ===================================================================== */
+
+/* ---------- 1. store name for invoices: exactly what is saved; the factory default "My Store" is never printed ---------- */
+const invName = () => { const st = S.settings, n = String(st.storeName ?? '').trim(); return (n === DEF_SETTINGS.storeName && !num(st.cfgTs)) ? '' : n; };
+
+/* ---------- 3. QR as a PNG <img> (rendered on a canvas, converted with toDataURL) ---------- */
+function qrPngImg(q, n) {
+  try {
+    const sc = 8, pd = 2, sz = (n + 2 * pd) * sc, c = document.createElement('canvas'); c.width = c.height = sz;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, sz, sz); x.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect((k + pd) * sc, (r + pd) * sc, sc, sc);
+    return `<img alt="QR" width="130" height="130" style="display:block;width:100%;height:auto;image-rendering:pixelated" src="${c.toDataURL('image/png')}">`;
+  } catch (e) { console.error(e); return ''; }
+}
+
+/* ---------- 4. one stored config: print settings (PS) + the invoice-related store settings, both written by BOTH save buttons ---------- */
+const STORE_CFG_KEYS = ['storeName', 'tagline', 'address', 'phone', 'gstin', 'footer', 'invoiceFormat', 'upiId', 'upiName', 'upiQr'];
+const cfgGet = () => LS.get('rak_unified_config', {}) || {};
+function cfgSaveStore(d) {
+  const c = cfgGet(), st = {}; STORE_CFG_KEYS.forEach(k => { if (d[k] !== undefined) st[k] = d[k]; });
+  c.v = 1; c.store = st; c.storeTs = num(d.cfgTs) || Date.now(); LS.set('rak_unified_config', c);
+}
+function cfgOverlay(data) {                                                       // a save that is newer than the server copy is never reverted on reload
+  const c = cfgGet(); if (c.store && num(c.storeTs) > num(data.cfgTs)) STORE_CFG_KEYS.forEach(k => { if (c.store[k] !== undefined) S.settings[k] = c.store[k]; });
+}
+/* "Default invoice format" (Store Settings) and "Invoice Paper Size" (Print Settings) are the same setting → keep them equal */
+document.addEventListener('change', e => {
+  const id = e.target && e.target.id;
+  if (id === 's_fmt') { const p = $('#ps_paper'); if (p) p.value = e.target.value; }
+  else if (id === 'ps_paper') { const s = $('#s_fmt'); if (s) s.value = e.target.value; }
+});
+
+/* ---------- 2. isolation: clear the print container after every print; one block-level, page-broken sheet per receipt ---------- */
+window.addEventListener('afterprint', () => { const pa = $('#printArea'); if (pa) pa.innerHTML = ''; if (pageStyle) pageStyle.textContent = ''; });
+{
+  const st = document.createElement('style');
+  st.textContent = `
+  .rcpt-sheet{display:block;width:100%;box-sizing:border-box;clear:both}
+  .rcpt-feed{height:0}
+  .rcpt>div{display:block}
+  .rcpt .qr{image-rendering:pixelated;filter:contrast(150%);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .rcpt .qr img{image-rendering:pixelated}
+  @media print{
+    .rcpt-sheet{display:block!important;break-after:page;page-break-after:always;break-inside:avoid;page-break-inside:avoid;overflow:visible}
+    .rcpt-feed{height:14mm}
+    #printArea .rcpt .qr{filter:contrast(150%)}
   }`;
   document.head.appendChild(st);
 }
