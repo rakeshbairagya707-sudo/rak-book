@@ -116,9 +116,13 @@ function copyText(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) :
 function copyVal(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied')).catch(() => prompt('Copy this:', t)); }
 
 /* ---- localStorage helpers, Print Settings, POS display options ---- */
-const LS = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v === null || v === undefined ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
+const LS = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v === null || v === undefined ? d : v; } catch (e) { return d; } }, set(k, v) { try { if (k === 'printSettings') psSplitSave(v); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
 const DEF_PS = { paper: '', header: '', footer: 'Thank You! Visit Again', autoPrint: true, bcMode: 'die', bcSize: '50x25', bcCw: 50, bcCh: 25, bcCols: 2, bcGapH: 2, bcGapV: 2, bcMT: 8, bcML: 8, bcA4Cols: 3, bcFields: { store: true, name: true, variant: true, code: true, mrp: true, price: true } };
-let PS = { ...DEF_PS, ...LS.get('printSettings', {}) }; PS.bcFields = { ...DEF_PS.bcFields, ...(PS.bcFields || {}) };
+/* print settings live in ONE object (PS) but are stored in two independent keys: rak_print_invoice (invoice) and rak_print_barcode (barcode);
+   the legacy key "printSettings" is still written so older code / devices keep working. Every save goes through LS.set → psSplitSave. */
+const PS_INV_KEYS = ['paper', 'autoPrint', 'header', 'footer', 'nameSize', 'nameAlign'];
+function psSplitSave(v) { try { const inv = {}, bc = {}; Object.keys(v || {}).forEach(k => { (PS_INV_KEYS.includes(k) ? inv : bc)[k] = v[k]; }); localStorage.setItem('rak_print_invoice', JSON.stringify(inv)); localStorage.setItem('rak_print_barcode', JSON.stringify(bc)); } catch (e) { } }
+let PS = { ...DEF_PS, ...LS.get('printSettings', {}), ...LS.get('rak_print_invoice', {}), ...LS.get('rak_print_barcode', {}) }; PS.bcFields = { ...DEF_PS.bcFields, ...(PS.bcFields || {}) };
 const VIEW = { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false, netpre: false, bar: false, total: true, profit: false, order: [], fixed: 0, ...LS.get('posView', {}) };   // POS "Display" tick marks
 const normPaper = f => ({ thermal: '80', '80': '80', '58': '58', a4: 'a4', a5: 'a5' }[String(f).toLowerCase()] || '80');
 const paperSize = () => normPaper(PS.paper || S.settings.invoiceFormat);
@@ -883,7 +887,7 @@ PAGES.barcode = () => {
       : `${nf('a4cols', 'Columns (stickers per row)', B.a4cols)}${nf('mT', 'Page margin — top (mm)', B.mT)}${nf('mL', 'Page margin — left (mm)', B.mL)}${nf('gapH', 'Horizontal gap (mm)', B.gapH)}${nf('gapV', 'Vertical gap (mm)', B.gapV)}${nf('skip', 'Skip first N stickers (used sheet)', B.skip)}`}
   </div><div class="mt-3"><div class="${LBL}">Show on sticker</div><div class="grid grid-cols-2 gap-1 text-sm">${BC_FIELDS.map(([k, l]) => `<label class="flex items-center gap-2"><input type="checkbox" ${F[k] ? 'checked' : ''} onchange="A.bcField('${k}',this.checked)"> ${l}</label>`).join('')}</div></div>${bcTuneHTML()}`);
   const html = title('🏷 Barcode Print', `<button class="${BP}" onclick="A.bcPrint()">🖨 Print Labels</button><button class="${BG}" onclick="A.bcSaveDefault()">💾 Save as default template</button><button class="${BG}" onclick="A.printSettings()">⚙ Print Settings</button>`) +
-    `<div class="grid xl:grid-cols-5 gap-4"><div class="xl:col-span-2 space-y-4">${card(`<div class="font-semibold mb-2">1. Add products</div><input id="bcQ" class="${IN}" placeholder="🔍 Search name / barcode / variant" value="${esc(B.q)}" oninput="A.bcQ(this.value)"><div id="bcRes" class="mt-2 space-y-1 max-h-60 overflow-y-auto">${bcResHTML()}</div>`)}
+    `<div class="grid xl:grid-cols-5 gap-4"><div class="xl:col-span-2 space-y-4">${card(`<div class="font-semibold mb-2">1. Add products</div><input id="bcQ" class="${IN}" placeholder="🔍 Search name / barcode / variant" value="${esc(B.q)}" oninput="A.bcQ(this.value)" onkeydown="A.bcKey(event)" autocomplete="off"><div id="bcRes" class="mt-2 space-y-1 max-h-60 overflow-y-auto">${bcResHTML()}</div>`)}
     ${card(`<div class="font-semibold mb-2">2. Labels to print <span class="text-xs font-normal text-slate-500">(copies per product)</span></div><div id="bcLines">${bcLinesHTML()}</div>`)}${ctl}</div>
     <div class="xl:col-span-3"><div class="xl:sticky xl:top-2">${card(`<div class="flex flex-wrap items-center justify-between gap-2 mb-2"><div class="font-semibold">👁 Live Barcode Template Preview</div><div id="bcInfo" class="text-xs text-slate-500 text-right"></div></div><div id="bcPrev" class="bg-slate-200 rounded-lg p-3 overflow-auto max-h-[78vh]"></div>`)}</div></div></div>`;
   return { html, after: bcRefresh };
@@ -1268,14 +1272,15 @@ A.posCheckout = () => run(async () => {
 /* QR on the invoice: UPI pay-link with the bill amount when the store has a UPI ID, otherwise a plain text QR that shows store / bill no / amount */
 function billQR(s) {
   try {
-    if (typeof qrcode === 'undefined') return null;
     if (!qrOn()) return null;                                       // Print UPI QR switch is OFF → no QR block in preview or print
+    if (typeof qrcode === 'undefined') return qrFallback(s);        // QR library not loaded → shop's uploaded QR image
     const st = S.settings, due = num(s.payments?.due), amt = due > 0 ? due : num(s.total), upi = String(st.upiId || '').trim();
+    if (!upi && qrUploaded()) return qrFallback(s);                 // no UPI ID but an uploaded QR image → print that
     const text = upi ? `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(st.storeName || '')}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + s.no)}` : `${st.storeName}\nBill: ${s.no}\nAmount: Rs. ${amt.toFixed(2)}`;
     const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = '';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
     return { img: `<img alt="QR" style="display:block;width:100%" src="${q.createDataURL(6, 12)}">`, svg: `<svg xmlns="http://www.w3.org/2000/svg" style="display:block;width:100%;height:auto" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`, label: upi ? (due > 0 ? 'Scan to pay due ' : 'Scan to pay ') + money(amt) + ' (UPI)' : 'Scan to see bill amount ' + money(amt) };
-  } catch (e) { console.error(e); return null; }
+  } catch (e) { console.error(e); return qrFallback(s); }
 }
 const qrBlock = (s, th) => { const q = billQR(s); return q ? `<div style="text-align:center;margin:6px 0"><div style="width:${th ? 100 : 120}px;margin:0 auto">${q.svg}</div><div style="font-size:${th ? 10 : 12}px">${esc(q.label)}</div></div>` : ''; };
 /* Thermal receipts are plain fixed-width text: columns are made with real spaces, so they stay apart even on a
@@ -1296,7 +1301,7 @@ function thermalHTML(s, p) {
   const W = C === 32 ? [8, 5, 9, 10] : [14, 6, 10, 12];             // item indent, qty, rate, amount
   const cols = (a, q, r, m, cls) => { const t = a.padEnd(W[0]).slice(0, W[0]) + [[q, W[1]], [r, W[2]], [m, W[3]]].map(([v, w]) => ' ' + String(v).padStart(w - 1)).join(''); add(t, cls); };
   const n2 = v => num(v).toFixed(2), net = l => Math.max(0, num(l.price) * l.qty - num(l.disc));
-  out.push(`<div class="rcpt-name" style="white-space:normal;word-break:break-word;display:block;width:100%;box-sizing:border-box;font-weight:800;font-size:${num(PS.nameSize) || 100}%;text-align:${nameAl()}">${esc(st.storeName)}</div>`); [PS.header, st.tagline, st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(x => x && !/thank\s*you/i.test(x)).forEach(x => mid(x));
+  out.push(`<div class="rcpt-name" style="white-space:normal;word-break:break-word;display:block;width:100%;box-sizing:border-box;font-weight:800;font-size:${num(PS.nameSize) || 100}%;text-align:${nameAl()}">${esc(st.storeName)}</div>`); [...hdrLines(), st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(x => x && !/thank\s*you/i.test(x)).forEach(x => mid(x));
   line(); left('Bill No: ' + s.no, 'b'); left('Date: ' + rdate(s.ts)); left('Customer: ' + (s.customerName || 'Walk-in') + (s.customerPhone ? ' (' + s.customerPhone + ')' : '')); if (s.customerPin) left('PIN: ' + s.customerPin);
   line(); cols('Item', 'Qty', 'Rate', 'Amount', 'b'); line();
   s.lines.forEach((l, i) => {
@@ -1318,7 +1323,7 @@ function thermalHTML(s, p) {
   const q = billQR(s);
   if (q) { out.push(`<div class="qr">${q.svg}</div>`); mid(q.label); }
   if (bankLines().length) { line(); mid('BANK DETAILS', 'b'); bankLines().forEach(x => left(x)); }
-  line(); if (st.footer) mid(st.footer); if (PS.footer) mid(PS.footer); if (!/thank\s*you/i.test(PS.footer + st.footer)) mid('Thank you! Visit again.', 'b');
+  line(); out.push('<div class="inv-foot">'); footLines().forEach(x => mid(x.text, x.bold ? 'b' : '')); out.push('</div>');
   return `<div class="inv rcpt rcpt-${p}">${out.join('')}</div>`;
 }
 function invoiceHTML(s, fmt) {
@@ -1336,7 +1341,7 @@ function invoiceHTML(s, fmt) {
   else if (p === '80') items = `<table style="width:100%;table-layout:fixed;border-collapse:collapse"><colgroup><col style="width:42%"><col style="width:13%"><col style="width:20%"><col style="width:25%"></colgroup><thead><tr style="border-bottom:1px solid #000"><th>Item</th><th class="c">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${s.lines.map(l => { const sub = [V.mrp && num(l.mrp) ? 'MRP ' + n2(l.mrp) : '', V.disc && num(l.disc) ? 'Disc ' + n2(l.disc) : ''].filter(Boolean).join(' | ');
     return `<tr><td style="word-break:break-word"><b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td><td class="r">${n2(l.price)}</td><td class="r"><b>${n2(net(l))}</b></td></tr>${sub ? `<tr><td colspan="4" style="font-size:${FS - 1.5}px;border-bottom:1px dotted #888;padding-bottom:3px">${sub}</td></tr>` : ''}`; }).join('')}</tbody></table>`;
   else items = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="width:5%">#</th><th>Item / Description</th><th class="c">Qty</th>${V.mrp ? '<th class="r">MRP</th>' : ''}${V.sell ? '<th class="r">Rate</th>' : ''}${V.disc ? '<th class="r">Discount</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${s.lines.map((l, i) => `<tr><td>${i + 1}</td><td style="word-break:break-word">${img(l)}<b>${esc(l.name)}</b><br><span style="font-size:${FS - 1.5}px">${lbl(l)}${l.hsn ? ' • HSN ' + esc(l.hsn) : ''}</span></td><td class="c">${l.qty}${num(l.free) ? '<br><span style="font-size:' + (FS - 2) + 'px">+' + l.free + ' free</span>' : ''}</td>${V.mrp ? `<td class="r">${num(l.mrp) ? n2(l.mrp) : '-'}</td>` : ''}${V.sell ? `<td class="r">${n2(l.price)}</td>` : ''}${V.disc ? `<td class="r">${num(l.disc) ? n2(l.disc) : '-'}</td>` : ''}<td class="r"><b>${n2(net(l))}</b></td></tr>`).join('')}</tbody></table>`;
-  const head = `<div style="text-align:center"><div style="font-size:${(th ? FS + 3 : 22) * (num(PS.nameSize) || 100) / 100}px;text-align:${nameAl()};display:block;width:100%;font-weight:700;line-height:1.2">${esc(st.storeName)}</div>${PS.header && !/thank\s*you/i.test(PS.header) ? `<div>${esc(PS.header)}</div>` : ''}${st.tagline && !/thank\s*you/i.test(st.tagline) ? `<div>${esc(st.tagline)}</div>` : ''}${st.address ? `<div>${esc(st.address)}</div>` : ''}${st.phone ? `<div>Ph: ${esc(st.phone)}</div>` : ''}${st.gstin ? `<div>GSTIN: ${esc(st.gstin)}</div>` : ''}</div>`;
+  const head = `<div style="text-align:center;padding-top:1mm"><div style="font-size:${(th ? FS + 3 : 22) * (num(PS.nameSize) || 100) / 100}px;text-align:${nameAl()};display:block;width:100%;font-weight:700;line-height:1.2">${esc(st.storeName)}</div>${hdrLines().map(x => `<div>${esc(x)}</div>`).join('')}${st.address ? `<div>${esc(st.address)}</div>` : ''}${st.phone ? `<div>Ph: ${esc(st.phone)}</div>` : ''}${st.gstin ? `<div>GSTIN: ${esc(st.gstin)}</div>` : ''}</div>`;
   const cust = `${esc(s.customerName || 'Walk-in')}${s.customerPhone ? ' (' + esc(s.customerPhone) + ')' : ''}`;
   const info = th ? `<div>Bill No: <b>${esc(s.no)}</b></div><div>Date: ${fdt(s.ts)}</div><div style="word-break:break-word">Customer: ${cust}</div>${s.customerPin ? `<div>PIN: ${esc(s.customerPin)}</div>` : ''}`
     : `<div style="display:flex;justify-content:space-between;gap:12px"><div>Bill No: <b>${esc(s.no)}</b><br>Date &amp; Time: ${fdt(s.ts)}</div><div style="text-align:right">Customer: <b>${cust}</b>${s.customerPin ? '<br>PIN: ' + esc(s.customerPin) : ''}</div></div>`;
@@ -1345,8 +1350,8 @@ function invoiceHTML(s, fmt) {
   const final = `<div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid #000;border-bottom:2px solid #000;padding:4px 0;margin:6px 0;font-size:${th ? FS + 3 : 18}px;font-weight:800"><span>FINAL PRICE</span><span>${money(s.total)}</span></div>${num(s.tax) ? row('GST included', money(s.tax), `font-size:${FS - 1}px`) + gstSplit(s).map(([a, b]) => row(a, money(b), `font-size:${FS - 1.5}px;opacity:.8`)).join('') : ''}`;
   const payBlock = [num(pay.cash) ? row('Cash', money(pay.cash)) : '', num(pay.upi) ? row('PhonePe / UPI', money(pay.upi)) : '', num(pay.card) ? row('Card', money(pay.card)) : '', chg > 0 ? row('Amount Received', money(paidTot + chg)) + row('Change Returned', money(chg)) : '', row('Total Paid', money(paidTot), 'font-weight:700'), row('Due / Balance', money(due), due > 0 ? 'font-weight:800' : ''), prevOn(s) ? hr + row('Current Bill Amount', money(s.total)) + row('Previous Due (আগের বকেয়া)', money(s.prevDue), 'color:#b91c1c;font-weight:700') + row('Total Payable', money(num(s.total) + num(s.prevDue)), 'font-weight:800') : ''].join('');
   const saved = T.saved > 0 ? `<div style="border:2px solid #000;padding:3px 2px;text-align:center;font-size:${th ? FS + 2 : 16}px;margin:6px 0;font-weight:800">YOU SAVED ${money(T.saved)}</div>` : '';
-  const foot = `<div class="inv-foot" style="text-align:center;font-size:${FS - 1}px;page-break-inside:avoid;break-inside:avoid">${esc(st.footer)}${st.footer && PS.footer ? '<br>' : ''}${esc(PS.footer)}<div style="margin-top:4px;font-weight:700">Thank you! Visit again.</div></div>`;
-  return `<div class="inv ${cls}" style="width:${W};font:${FS}px/1.4 ${FF};color:#000">${head}${hr}${info}${hr}${items}${hr}${summary}${final}${hr}${payBlock}${saved}${qrBlock(s, th)}${bankBlock(th, FS)}${hr}${foot}</div>`;
+  const fl = footLines(), foot = `<div class="inv-foot" style="text-align:center;font-size:${FS - 1}px;page-break-inside:avoid;break-inside:avoid">${fl.filter(x => !x.tail).map(x => esc(x.text)).join('<br>')}${fl.filter(x => x.tail).map(x => `<div style="margin-top:4px;font-weight:700">${esc(x.text)}</div>`).join('')}</div>`;
+  return `<div class="inv inv-bill ${cls}" style="width:${W};font:${FS}px/1.4 ${FF};color:#000">${head}${hr}${info}${hr}${items}${hr}${summary}${final}${hr}${payBlock}${saved}${qrBlock(s, th)}${bankBlock(th, FS)}${hr}${foot}</div>`;
 }
 
 A.printSale = (id, fmt) => { const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err'); const f = fmt || paperSize(); printHTML(invoiceHTML(s, f), f); };
@@ -4409,16 +4414,27 @@ A.peRecent = () => A.purHist();
   document.head.appendChild(st);
 }
 /* wait until every QR / barcode <img>, <canvas> or <svg> inside the print document has really rendered, then fonts, then two frames */
-function waitPrintReady(doc, win, maxMs = 3500) {
+function waitPrintReady(doc, win, maxMs = 4000) {
   win = win || window; const t0 = Date.now();
+  const imgOk = im => {
+    if (!im.complete) return false;
+    if (im.naturalWidth > 0) { if (!im.__dec) { im.__dec = 1; try { (im.decode ? im.decode() : Promise.resolve()).then(() => { im.__ok = 1; }, () => { im.__ok = 1; }); } catch (e) { im.__ok = 1; } } return !!im.__ok; }
+    return true;                                                               // failed to load → settled (hidden below)
+  };
+  const canvasOk = c => {
+    if (!(c.width > 0 && c.height > 0)) return false;
+    try { const x = c.getContext('2d'); if (!x) return true; const d = x.getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; } catch (e) { return true; }
+  };
   return new Promise(res => {
     let done = false; const fin = () => { if (!done) { done = true; res(); } };
-    const settle = () => { try { Promise.resolve(doc.fonts && doc.fonts.ready).catch(() => { }).then(() => { try { win.requestAnimationFrame(() => win.requestAnimationFrame(() => setTimeout(fin, 150))); } catch (e) { } setTimeout(fin, 700); }); } catch (e) { setTimeout(fin, 300); } };
+    const settle = root => {
+      [...root.querySelectorAll('img')].forEach(im => { if (im.complete && !im.naturalWidth) im.style.display = 'none'; });   // never print a broken-image icon
+      try { Promise.resolve(doc.fonts && doc.fonts.ready).catch(() => { }).then(() => { try { win.requestAnimationFrame(() => win.requestAnimationFrame(() => setTimeout(fin, 150))); } catch (e) { } setTimeout(fin, 700); }); } catch (e) { setTimeout(fin, 300); }
+    };
     const check = () => {
       const root = doc.getElementById('printArea') || doc.body;
-      const media = [...root.querySelectorAll('img,canvas')];
-      const ok = media.every(el => el.tagName === 'IMG' ? el.complete : (el.width > 0 && el.height > 0)) && [...root.querySelectorAll('.qr')].every(q => q.querySelector('svg,img,canvas'));
-      if (ok || Date.now() - t0 > maxMs) return settle();
+      const ok = [...root.querySelectorAll('img')].every(imgOk) && [...root.querySelectorAll('canvas')].every(canvasOk) && [...root.querySelectorAll('.qr')].every(q => q.querySelector('svg,img,canvas'));
+      if (ok || Date.now() - t0 > maxMs) return settle(root);
       setTimeout(check, 60);
     };
     check();
@@ -4531,3 +4547,141 @@ A.bcQty = (i, d) => { const r = bcState().lines[i]; if (!r) return; r.copies = M
 /* ---------- 6. online orders: collapsed cards, click header to expand / collapse ---------- */
 const ORDO = {};
 A.ordTog = id => { ORDO[id] = !ORDO[id]; const b = $('#ordb_' + id), c = $('#ordc_' + id); if (b) b.classList.toggle('hidden', !ORDO[id]); if (c) c.textContent = ORDO[id] ? '▲' : '▼'; };
+
+
+/* =====================================================================
+   UPDATE 11 — Direct Barcode Print keyboard selection • separate Invoice / Barcode print settings
+               • clean header, bottom-locked footer, QR-ready printing
+   ===================================================================== */
+
+/* ---------- 1. Direct Barcode Print search: Enter on a barcode adds it; ▲ ▼ move the highlight, Enter adds it ---------- */
+const BCK = { i: 0, j: 0 };
+const bcRowsEl = () => { const r = $('#bcRes'); return r ? [...r.children].filter(x => x.querySelector && x.querySelector('.sz')) : []; };
+function bcMark() {
+  const rows = bcRowsEl(); if (!rows.length) return;
+  BCK.i = Math.max(0, Math.min(rows.length - 1, BCK.i));
+  rows.forEach((r, n) => { r.classList.toggle('kb-row', n === BCK.i); const bs = [...r.querySelectorAll('.sz')]; bs.forEach((b, k) => b.classList.toggle('kb-hl', n === BCK.i && k === Math.min(BCK.j, bs.length - 1))); });
+  const cur = rows[BCK.i]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+}
+A.bcQ = v => { bcState().q = v; const r = $('#bcRes'); if (r) r.innerHTML = bcResHTML(); BCK.i = 0; BCK.j = 0; bcMark(); };
+function bcExact(q) {
+  q = String(q || '').trim().toLowerCase(); if (!q) return null;
+  for (const it of S.items) {
+    if (String(it.sku || '').toLowerCase() === q) return { it, v: '' };
+    const v = variantsOf(it).find(x => String(x.barcode || '').toLowerCase() === q); if (v) return { it, v: v.id };
+  }
+  return null;
+}
+A.bcKey = e => {
+  const k = e.key, rows = bcRowsEl();
+  if (k === 'ArrowDown' || k === 'ArrowUp') {
+    if (!rows.length) return; e.preventDefault();
+    BCK.i = k === 'ArrowDown' ? Math.min(rows.length - 1, BCK.i + 1) : Math.max(0, BCK.i - 1); BCK.j = 0; bcMark();
+  } else if ((k === 'ArrowRight' || k === 'ArrowLeft') && rows.length) {
+    const n = rows[Math.min(BCK.i, rows.length - 1)].querySelectorAll('.sz').length;
+    if (n > 1) { e.preventDefault(); BCK.j = k === 'ArrowRight' ? Math.min(n - 1, BCK.j + 1) : Math.max(0, BCK.j - 1); bcMark(); }
+  } else if (k === 'Enter') {
+    e.preventDefault(); e.stopPropagation();
+    const inp = e.target, q = String(inp.value || '').trim(); if (!q) return;
+    const ex = bcExact(q);
+    if (ex) {                                                                  // exact barcode (scanner / typed) → add straight away
+      const B = bcState(), line = B.lines.find(x => x.itemId === ex.it.id && (x.vkey || '') === (ex.v || '') && !x.size);
+      if (line) { line.copies = Math.min(500, num(line.copies) + 1); if ($('#bcLines')) $('#bcLines').innerHTML = bcLinesHTML(); bcRefresh(); toast('Copies +1 — ' + ex.it.name, 'info'); }
+      else A.bcAdd(ex.it.id, ex.v, '');
+      B.q = ''; inp.value = ''; const r = $('#bcRes'); if (r) r.innerHTML = bcResHTML(); BCK.i = 0; BCK.j = 0; inp.focus(); return;
+    }
+    if (rows.length) {                                                          // name search → add the highlighted result
+      const bs = [...rows[Math.min(BCK.i, rows.length - 1)].querySelectorAll('.sz')], b = bs[Math.min(BCK.j, bs.length - 1)];
+      if (b) { b.click(); inp.focus(); return; }
+    }
+    toast('No product found for “' + q + '”', 'err');
+  }
+};
+{ const b0 = PAGES.barcode; PAGES.barcode = () => { const r = b0(); const x = r.after; r.after = () => { x && x(); BCK.i = 0; BCK.j = 0; bcMark(); }; return r; }; }
+
+/* ---------- 2. Print Settings: Invoice section and Barcode section are separate; one canonical state (PS) ---------- */
+/* storage:  rak_print_invoice  = invoice keys only   •   rak_print_barcode = barcode keys only   (legacy "printSettings" is still written too) */
+const psHas = id => !!document.getElementById(id);
+function psCollect(part = 'all') {
+  if (part !== 'bc') {
+    if (psHas('ps_paper')) PS.paper = val('ps_paper');
+    if (psHas('ps_auto')) PS.autoPrint = chk('ps_auto');
+    if (psHas('ps_head')) PS.header = val('ps_head').trim();
+    if (psHas('ps_foot')) PS.footer = val('ps_foot').trim();
+  }
+  if (part !== 'inv') {
+    if (psHas('ps_bmode')) PS.bcMode = val('ps_bmode');
+    if (psHas('ps_bsize')) PS.bcSize = val('ps_bsize');
+    if (BC_FIELDS.every(([k]) => psHas('ps_f_' + k))) PS.bcFields = Object.fromEntries(BC_FIELDS.map(([k]) => [k, chk('ps_f_' + k)]));
+  }
+}
+const setSave0 = A.setSave;                                                      // store settings → Firestore (unchanged)
+A.setSave = () => { psCollect('all'); LS.set('printSettings', PS); bcApplyDefaults(); return setSave0(); };
+function psSaveCore(part) {
+  psCollect(part); LS.set('printSettings', PS); if (part !== 'inv') bcApplyDefaults();
+  if ($('#s_name')) return setSave0();                                           // Settings page: one click saves store + print settings together
+  const p = $('#ps_policy');
+  if (p && p.value !== (S.settings.footer || '')) return run(async () => { await setDoc(sdoc('meta', 'settings'), { footer: p.value }, { merge: true }); S.settings.footer = p.value; toast('Print settings saved'); });
+  toast(part === 'inv' ? 'Invoice print settings saved' : part === 'bc' ? 'Barcode print settings saved' : 'Print settings saved');
+}
+A.psSave = silent => { if (silent === true) { psCollect('all'); LS.set('printSettings', PS); bcApplyDefaults(); return; } return psSaveCore('all'); };
+A.psSaveInv = () => psSaveCore('inv');
+A.psSaveBc = () => psSaveCore('bc');
+A.psPolicySync = v => { const s = $('#s_ft'); if (s) s.value = v; };
+document.addEventListener('input', e => { if (e.target && e.target.id === 's_ft') { const p = $('#ps_policy'); if (p) p.value = e.target.value; } });
+printSettingsHTML = () => {
+  const B = PS, f = B.bcFields, st = S.settings;
+  const inv = `<div class="rounded-xl border-2 border-indigo-200 p-3 mb-4"><div class="font-bold text-indigo-700 mb-2">🧾 Invoice Print Settings <span class="text-xs font-normal text-slate-500">(own storage: rak_print_invoice)</span></div>
+    <div class="grid md:grid-cols-2 gap-3">
+    <div><label class="${LBL}">Invoice Paper Size</label><select id="ps_paper" class="${IN}">${paperOpts(paperSize())}</select></div>
+    <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="ps_auto" type="checkbox" ${B.autoPrint ? 'checked' : ''}> Auto Print after saving a bill <span class="font-normal text-slate-500">(off = open preview first)</span></label></div>
+    <div><label class="${LBL}">Invoice Header Note (under store name — leave blank for none)</label><input id="ps_head" class="${IN}" value="${esc(B.header)}" placeholder="e.g. Quality clothes at fair price"></div>
+    <div><label class="${LBL}">Invoice Footer Note (thank-you line, printed last)</label><input id="ps_foot" class="${IN}" value="${esc(B.footer)}" placeholder="Thank You! Visit Again"></div>
+    <div class="md:col-span-2"><label class="${LBL}">Exchange Policy / Footer text (printed at the bottom — same field as in Store Settings)</label><textarea id="ps_policy" rows="2" class="${IN}" oninput="A.psPolicySync(this.value)">${esc(st.footer || '')}</textarea></div>
+    <div class="md:col-span-2 flex flex-wrap gap-3 text-sm items-center"><label>ইনভয়েসে স্টোর নামের সাইজ % <input type="number" min="60" max="250" step="10" class="border rounded w-20" value="${num(PS.nameSize) || 100}" onchange="A.nameStyle('nameSize',this.value)"></label>
+      <label>জায়গা <select class="border rounded" onchange="A.nameStyle('nameAlign',this.value)">${['left', 'center', 'right'].map(v => `<option ${(PS.nameAlign || 'center') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+    <div class="md:col-span-2">${qrSwitchHTML()} <span class="text-xs text-slate-500 ml-1">controls the UPI QR block on the invoice preview and the printout</span></div></div>
+    <div class="flex flex-wrap gap-2 mt-3 justify-end"><button class="${BG}" onclick="A.psTest(0)">👁 Preview Invoice</button><button class="${BG}" onclick="A.psTest(1)">🖨 Test Print</button><button class="${BP}" onclick="A.psSaveInv()">Save Invoice Settings</button></div></div>`;
+  const bc = `<div class="rounded-xl border-2 border-emerald-200 p-3"><div class="font-bold text-emerald-700 mb-2">🏷 Barcode Print Settings <span class="text-xs font-normal text-slate-500">(own storage: rak_print_barcode)</span></div>
+    <div class="grid md:grid-cols-2 gap-3">
+    <div><label class="${LBL}">Default Barcode Print Mode</label><select id="ps_bmode" class="${IN}"><option value="die" ${B.bcMode === 'die' ? 'selected' : ''}>Die-Cut Sticker</option><option value="a4" ${B.bcMode === 'a4' ? 'selected' : ''}>A4 Sticker Sheet</option></select></div>
+    <div><label class="${LBL}">Default Barcode Template Size</label><select id="ps_bsize" class="${IN}">${Object.entries(BC_SIZES).map(([k, s]) => `<option value="${k}" ${B.bcSize === k ? 'selected' : ''}>${s.label}</option>`).join('')}</select></div>
+    <div class="md:col-span-2"><label class="${LBL}">Default label tick marks</label><div class="flex flex-wrap gap-4 text-sm">${BC_FIELDS.map(([k, l]) => `<label class="flex items-center gap-2"><input id="ps_f_${k}" type="checkbox" ${f[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div></div></div>
+    <div class="flex flex-wrap gap-2 mt-3 justify-end"><button class="${BG}" onclick="A.closeModal();A.bcOpen([])">🏷 Barcode Print</button><button class="${BP}" onclick="A.psSaveBc()">Save Barcode Settings</button></div></div>
+    <p class="text-xs text-slate-500 mt-2">Saved on this device (browser localStorage) and kept after refresh. Saving here or with “Save Settings” stores the same settings — nothing is overwritten with blanks. The sidebar, buttons and panels are hidden automatically while printing.</p>`;
+  return inv + bc;
+};
+
+/* ---------- 3. invoice header / footer / QR ---------- */
+const hdrKey = x => String(x ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+const hdrLines = () => {                                                         // header note + tagline: no blanks, no copy of the store name, no repeats
+  const st = S.settings, seen = new Set([hdrKey(st.storeName)]), out = [];
+  [PS.header, st.tagline].forEach(x => { const t = String(x ?? '').replace(/\s+/g, ' ').trim(), k = hdrKey(t); if (!t || /thank\s*you/i.test(t) || seen.has(k)) return; seen.add(k); out.push(t); });
+  return out;
+};
+const footLines = () => {                                                        // exchange policy / notes first, thank-you line always last
+  const st = S.settings, seen = new Set(), main = [], tail = [];
+  [st.footer, PS.footer].forEach(x => String(x ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach(s => { const k = hdrKey(s); if (seen.has(k)) return; seen.add(k); (/thank\s*you/i.test(s) ? tail : main).push({ text: s }); }));
+  if (!tail.length) tail.push({ text: 'Thank you! Visit again.', bold: true });
+  return [...main.map(x => ({ ...x, tail: false })), ...tail.map(x => ({ ...x, tail: true }))];
+};
+const qrUploaded = () => { const u = String(S.settings.upiQr || '').trim(); return /^(data:image\/|https?:\/\/)/i.test(u) ? u : ''; };
+function qrFallback(s) {                                                         // uploaded QR image (shop's own QR) when no UPI ID / QR library is available
+  const u = qrUploaded(); if (!u) return null;
+  const img = `<img alt="QR" style="display:block;width:100%;height:auto" src="${esc(u)}">`;
+  return { img, svg: img, label: 'Scan to pay (UPI)' };
+}
+{
+  const st = document.createElement('style');
+  st.textContent = `
+  .rcpt-name{line-height:1.25;padding-top:1mm}
+  @media print{
+    #printArea .rcpt{break-inside:avoid;page-break-inside:avoid;break-after:avoid;page-break-after:avoid}
+    #printArea .rcpt .inv-foot{break-inside:avoid;page-break-inside:avoid}
+    #printArea .inv-bill{display:flex;flex-direction:column;box-sizing:border-box}
+    #printArea .inv-bill.inv-a4{min-height:268mm}
+    #printArea .inv-bill.inv-a5{min-height:188mm}
+    #printArea .inv-bill .inv-foot{margin-top:auto;break-inside:avoid;page-break-inside:avoid}
+  }`;
+  document.head.appendChild(st);
+}
