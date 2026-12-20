@@ -77,6 +77,8 @@
   /* barcode label: product name may use two lines */
   .bcl>.bcl-2{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
   .bcl>div{flex-shrink:0}
+  .bcl{padding:.6mm .9mm}
+  .bcl>.bcl-p{overflow:visible;text-overflow:clip;white-space:nowrap;max-width:none}
   /* image zoom */
   #zoom{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
   #zoom img{width:96vw;height:92vh;object-fit:contain}
@@ -112,7 +114,11 @@
     body>*:not(#printArea){display:none!important}
     #printArea{display:block!important}
     html,body{margin:0!important;padding:0!important}
-    #printArea .rcpt{margin:0;padding:1mm 0 6mm 1mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    #printArea .rcpt{margin:0 auto;padding:1mm 1mm 6mm 1mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    #printArea .rcpt .rcpt-name{white-space:normal!important;word-break:break-word;display:block;width:100%;box-sizing:border-box}
+    #printArea .qr,#printArea .qr svg{display:block!important;visibility:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    #printArea .inv{margin-left:auto;margin-right:auto}
+    #printArea .inv-foot{break-inside:avoid;page-break-inside:avoid}
     #printArea .rcpt>div{break-inside:avoid}
   }
 </style>

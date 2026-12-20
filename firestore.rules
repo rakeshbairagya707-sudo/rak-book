@@ -271,7 +271,7 @@ service cloud.firestore {
                           && resource.data.assignedDeliveryBoyId == myMap().userId
                           && request.resource.data.assignedDeliveryBoyId == resource.data.assignedDeliveryBoyId
                           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'deliveryNote', 'collected', 'payMode', 'deliveredAt', 'deliveredDate', 'needsFinalize', 'updatedAt',
-                                                                                              'otpTry', 'otpSentAt', 'otpResends', 'upiPaid', 'upiUtr', 'upiPaidAt', 'boyName', 'boyPhone', 'boyRcv', 'boyRcvAt', 'payStatus', 'payConfirmedBy'])
+                                                                                              'otpTry', 'otpSentAt', 'otpResends', 'upiPaid', 'upiUtr', 'upiPaidAt', 'boyName', 'boyPhone', 'boyRcv', 'boyRcvAt', 'payStatus', 'payConfirmedBy', 'receiverNote', 'rescheduled'])
                           && (request.resource.data.status != 'Delivered'
                               || (resource.data.status == 'Out for Delivery'
                                   && exists(/databases/$(database)/documents/stores/$(sid)/delivery_otps/$(id))
