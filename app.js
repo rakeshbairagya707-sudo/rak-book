@@ -19,7 +19,7 @@ const OWNER_EMAIL = "rakeshbairagya707@gmail.com";        // SOFTWARE OWNER / SU
 const STAFF_DOMAIN = "staff.garmentpos.app";    // internal fake-email domain used for Login-ID based staff accounts
 const SUPER_ADMIN_EMAIL = OWNER_EMAIL.trim().toLowerCase();   // only this account sees the Admin / Subscription panel
 let REMIND_DAYS = 5;                          // show "subscription expiring" reminder this many days before expiryDate
-const FEATURES = [['pos', 'POS Billing'], ['barcode', 'Barcode Printing'], ['inventory', 'Inventory Management'], ['online', 'Online Store Link'], ['whatsapp', 'WhatsApp Receipt & Alerts'], ['staff', 'Multi-Staff Management'], ['reports', 'Advanced Reports'], ['gst', 'GST Reports'], ['scan', 'Camera Barcode Scan'], ['onlinepay', 'Online Pay QR (customer & supplier)'], ['returns', 'Online Returns']];
+const FEATURES = [['pos', 'POS Billing'], ['barcode', 'Barcode Printing'], ['inventory', 'Inventory Management'], ['online', 'Online Store Link'], ['whatsapp', 'WhatsApp Receipt & Alerts'], ['staff', 'Multi-Staff Management'], ['reports', 'Advanced Reports'], ['gst', 'GST Reports'], ['scan', 'Camera Barcode Scan'], ['onlinepay', 'Online Pay QR (customer & supplier)'], ['returns', 'Online Returns'], ['gateway', 'Payment Gateway (Razorpay / Cashfree)']];
 const NEWF = ['gst', 'scan', 'onlinepay', 'returns'];                // added later: plans saved before this keep them switched ON until you untick them
 const featVal = (f, k) => f && f[k] === undefined ? NEWF.includes(k) : !!(f && f[k]);
 const allFeat = on => Object.fromEntries(FEATURES.map(([k]) => [k, on]));
@@ -404,6 +404,7 @@ const NAV = [
   { id: 'retreq', label: '↩ Online Returns', p: 'canViewOrders', badge: false, f: 'returns' },
   { id: 'users', label: '👥 Staff Management', p: 'canViewUsers', f: 'staff' },
   { id: 'settings', label: '⚙️ Store Settings', owner: true },
+  { id: 'paygw', label: '💳 Payment Gateway', owner: true, f: 'gateway' },
   { id: 'wastore', label: '💬 WhatsApp Integration', owner: true },
   { id: 'admin', label: '🛡 Admin / Subscriptions', super: true, grp: 'main' },
   { id: 'plans', label: '🏷 Subscription Plans', super: true, grp: 'main' },
@@ -1377,7 +1378,7 @@ A.invPreview = (id, fmt, fresh) => {
   const phEl = document.getElementById('ip_ph'), keepPh = phEl ? phEl.value : null; Object.assign(IPV, { id, fresh: fresh ? 1 : 0 });
   const isDef = normPaper(paperSize()) === normPaper(f);
   modal((fresh ? '✅ Bill Saved — ' : 'Invoice Preview — ') + esc(s.no), `${fresh ? `<div class="text-center mb-3"><div class="text-3xl font-bold text-indigo-700">${money(s.total)}</div>${num(s.change) > 0 ? `<div class="text-lg font-bold text-emerald-700">Return change to customer: ${money(s.change)}</div>` : ''}</div>` : ''}
-  <div class="flex flex-wrap gap-2 mb-3 items-center"><select id="ip_f" class="border rounded-lg px-2 py-2 text-sm" onchange="A.invPreview('${id}',this.value,${fresh ? 1 : 0})">${paperOpts(f)}</select><button class="${BP}" onclick="A.printSale('${id}',val('ip_f'))">🖨 Print</button>${isDef ? '<span class="chip bg-emerald-100 text-emerald-700">✔ Default size</span>' : `<button class="${BG}" onclick="A.setDefaultPaper(val('ip_f'))">⭐ Set as Default</button>`}<button class="${BG}" onclick="A.closeModal()">${fresh ? 'New Bill' : 'Close'}</button>${qrSwitchHTML()}</div>
+  <div class="flex flex-wrap gap-2 mb-3 items-center"><select id="ip_f" class="border rounded-lg px-2 py-2 text-sm" onchange="A.invPreview('${id}',this.value,${fresh ? 1 : 0})">${paperOpts(f)}</select><button class="${BP}" onclick="A.printSale('${id}',val('ip_f'))">🖨 Print</button>${isDef ? '<span class="chip bg-emerald-100 text-emerald-700">✔ Default size</span>' : `<button class="${BG}" onclick="A.setDefaultPaper(val('ip_f'))">⭐ Set as Default</button>`}<button class="${BG}" onclick="A.closeModal()">${fresh ? 'New Bill' : 'Close'}</button>${gwBtnHTML(id)}${qrSwitchHTML()}</div>
   <div class="flex flex-wrap gap-2 mb-3 items-end"><div class="flex-1 min-w-[170px]"><label class="${LBL}">WhatsApp number</label><input id="ip_ph" type="tel" class="${IN}" placeholder="10-digit mobile number" value="${esc(keepPh ?? s.customerPhone ?? '')}"></div><button class="${BGR}" onclick="A.invWa('${id}')">💬 Send on WhatsApp</button></div>
   <div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[58vh]"><div id="ipPrevBox" class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div>`, true);
 };
@@ -1904,7 +1905,7 @@ PAGES.settings = () => {
     <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="s_pk" type="checkbox" ${s.pickup ? 'checked' : ''}> Allow Store Pickup</label></div>
     <div class="md:col-span-2"><label class="${LBL}">Invoice Footer / Exchange Policy</label><textarea id="s_ft" rows="2" class="${IN}">${esc(s.footer)}</textarea></div></div>
     <div class="mt-4 flex justify-end"><button class="${BP}" onclick="A.setSave()">Save Settings</button></div>`, 'mb-4') +
-      printSettingsCard() + card(`<div class="font-semibold mb-2">💾 Data Backup / Export</div><div class="flex flex-wrap gap-2"><button class="${BG}" onclick="A.backupJson()">⬇ Full Backup (JSON)</button><button class="${BG}" onclick="A.backupCsv('items')">Items CSV</button><button class="${BG}" onclick="A.backupCsv('sales')">Sales CSV</button><button class="${BG}" onclick="A.backupCsv('customers')">Customers CSV</button><button class="${BG}" onclick="A.backupCsv('expenses')">Expenses CSV</button></div><p class="text-xs text-slate-500 mt-2">Take a backup regularly and keep it safe (Google Drive / pen drive).</p>`)
+      gwSettingsOrLocked() + printSettingsCard() + card(`<div class="font-semibold mb-2">💾 Data Backup / Export</div><div class="flex flex-wrap gap-2"><button class="${BG}" onclick="A.backupJson()">⬇ Full Backup (JSON)</button><button class="${BG}" onclick="A.backupCsv('items')">Items CSV</button><button class="${BG}" onclick="A.backupCsv('sales')">Sales CSV</button><button class="${BG}" onclick="A.backupCsv('customers')">Customers CSV</button><button class="${BG}" onclick="A.backupCsv('expenses')">Expenses CSV</button></div><p class="text-xs text-slate-500 mt-2">Take a backup regularly and keep it safe (Google Drive / pen drive).</p>`)
   };
 };
 A.setSave = () => run(async () => {
@@ -4762,3 +4763,264 @@ window.addEventListener('afterprint', () => { const pa = $('#printArea'); if (pa
   }`;
   document.head.appendChild(st);
 }
+
+
+/* =====================================================================
+   UPDATE 13 — Payment Gateway inside the ERP (Razorpay / Cashfree)
+     • Store Settings → "💳 Payment Gateway" card (owner only)
+     • Invoice preview / saved bill → "💳 অনলাইন পেমেন্ট" button
+     • Checkout failed / closed → QR + UTR fallback form
+   Only PUBLIC values are stored here. Secret keys live on the server (Firebase Functions / Apps Script).
+   Existing UPI ID and uploaded QR image (Store Settings above) are reused for the fallback.
+   ===================================================================== */
+const gwCfg = () => {
+  const s = S.settings || {};
+  return {
+    provider: s.pgProvider === 'razorpay' || s.pgProvider === 'cashfree' ? s.pgProvider : '',
+    mode: s.pgMode === 'live' ? 'live' : 'test',
+    rzpKey: String(s.pgRzpKey || '').trim(), create: String(s.pgCreateUrl || '').trim(),
+    verify: String(s.pgVerifyUrl || '').trim(), utr: String(s.pgUtrUrl || '').trim()
+  };
+};
+const gwOn = () => { const c = gwCfg(); return featOn('gateway') && !!c.provider && !!c.create && !!c.verify && (c.provider !== 'razorpay' || !!c.rzpKey); };
+const gwName = p => p === 'razorpay' ? 'Razorpay' : p === 'cashfree' ? 'Cashfree' : 'Off';
+const gwBtnHTML = id => gwOn() ? `<button class="${BP} !bg-emerald-600 hover:!bg-emerald-700" onclick="A.gwOpenSale('${id}')">💳 অনলাইন পেমেন্ট</button>` : '';
+
+/* ---------- Store Settings card ---------- */
+const gwSettingsCard = () => {
+  const c = gwCfg();
+  return card(`<div class="font-semibold mb-1">💳 Payment Gateway (Razorpay / Cashfree)</div>
+    <p class="text-xs text-slate-500 mb-3">অনলাইন পেমেন্ট নেওয়ার জন্য। এখানে শুধু <b>public</b> তথ্য দিন। <b class="text-red-600">Key Secret / Webhook Secret এখানে কখনো দেবেন না</b> — সেগুলো শুধু সার্ভারে (Firebase secrets / Apps Script properties) থাকবে। প্রথমে অবশ্যই Test মোডে পরীক্ষা করুন।</p>
+    <div class="grid md:grid-cols-2 gap-3">
+      <div><label class="${LBL}">Gateway</label><select id="pg_prov" class="${IN}" onchange="A.gwProvChange()"><option value="" ${!c.provider ? 'selected' : ''}>Off (বন্ধ)</option><option value="razorpay" ${c.provider === 'razorpay' ? 'selected' : ''}>Razorpay</option><option value="cashfree" ${c.provider === 'cashfree' ? 'selected' : ''}>Cashfree</option></select></div>
+      <div><label class="${LBL}">Mode</label><select id="pg_mode" class="${IN}"><option value="test" ${c.mode === 'test' ? 'selected' : ''}>Test (sandbox)</option><option value="live" ${c.mode === 'live' ? 'selected' : ''}>Live (আসল টাকা)</option></select></div>
+      <div id="pg_key_box" class="md:col-span-2 ${c.provider === 'razorpay' ? '' : 'hidden'}"><label class="${LBL}">Razorpay Key Id (public — rzp_test_… বা rzp_live_…)</label><input id="pg_key" class="${IN}" autocomplete="off" value="${esc(c.rzpKey)}" placeholder="rzp_test_XXXXXXXXXXXXXX"></div>
+      <div class="md:col-span-2"><label class="${LBL}">Create-order URL (HTTPS)</label><input id="pg_create" class="${IN}" autocomplete="off" value="${esc(c.create)}" placeholder="https://asia-south1-PROJECT.cloudfunctions.net/createOrder"></div>
+      <div class="md:col-span-2"><label class="${LBL}">Verify-payment URL (HTTPS)</label><input id="pg_verify" class="${IN}" autocomplete="off" value="${esc(c.verify)}" placeholder="https://…/verifyPayment"></div>
+      <div class="md:col-span-2"><label class="${LBL}">UTR submit URL (HTTPS, ফলব্যাকের জন্য)</label><input id="pg_utr" class="${IN}" autocomplete="off" value="${esc(c.utr)}" placeholder="https://…/submitUtr"></div>
+    </div>
+    <p class="text-xs text-slate-500 mt-2">ফলব্যাক QR-এর জন্য উপরের “UPI ID” ও “Your QR code image” ঘর ব্যবহার হয়। Apps Script হলে তিনটি URL-এ একই /exec লিংক দিন।</p>
+    <div class="mt-3 flex flex-wrap justify-end gap-2"><button class="${BG}" onclick="A.gwTest()">🔌 Test connection</button><button class="${BP}" onclick="A.gwSave()">Save Gateway Settings</button></div>`, 'mb-4');
+};
+A.gwProvChange = () => { const b = $('#pg_key_box'); if (b) b.classList.toggle('hidden', val('pg_prov') !== 'razorpay'); };
+const gwForm = () => {
+  const prov = val('pg_prov'), mode = val('pg_mode') === 'live' ? 'live' : 'test', key = val('pg_key').trim(), urls = [val('pg_create').trim(), val('pg_verify').trim(), val('pg_utr').trim()];
+  if (prov && prov !== 'razorpay' && prov !== 'cashfree') throw new Error('Choose a valid gateway');
+  if (prov === 'razorpay') {
+    if (!/^rzp_(test|live)_[A-Za-z0-9]{6,}$/.test(key)) throw new Error('Razorpay Key Id must look like rzp_test_xxxx or rzp_live_xxxx. Paste only the PUBLIC Key Id — never the Key Secret.');
+    if (mode === 'test' && key.startsWith('rzp_live_')) throw new Error('Mode is Test but the key is a LIVE key');
+    if (mode === 'live' && key.startsWith('rzp_test_')) throw new Error('Mode is Live but the key is a TEST key');
+  }
+  urls.forEach(u => { if (u && !/^https:\/\/[^\s]+$/i.test(u)) throw new Error('URLs must start with https://'); });
+  if (prov && !urls[0]) throw new Error('Create-order URL is required');
+  if (prov && !urls[1]) throw new Error('Verify-payment URL is required — without it a payment cannot be confirmed');
+  return { prov, mode, key: prov === 'razorpay' ? key : '', urls };
+};
+A.gwSave = () => run(async () => {
+  if (!featOn('gateway')) { upgradeNotice('gateway'); return; }
+  const f = gwForm(), d = { pgProvider: f.prov, pgMode: f.mode, pgRzpKey: f.key, pgCreateUrl: f.urls[0], pgVerifyUrl: f.urls[1], pgUtrUrl: f.urls[2] };
+  await setDoc(sdoc('meta', 'settings'), d, { merge: true });
+  Object.assign(S.settings, d);
+  toast(f.prov ? gwName(f.prov) + ' gateway saved (' + (f.mode === 'live' ? 'LIVE' : 'TEST') + ')' : 'Payment gateway turned off');
+});
+A.gwTest = () => run(async () => {
+  if (!featOn('gateway')) { upgradeNotice('gateway'); return; }
+  const f = gwForm(); if (!f.prov) throw new Error('Choose a gateway first');
+  const r = await gwPost(f.urls[0], 'ping', { provider: f.prov });
+  toast('Connected ✔ — ' + gwName(r.provider || f.prov) + (r.configured === false ? ' (server secrets are NOT set yet)' : ' server is ready'), r.configured === false ? 'err' : 'ok');
+});
+
+/* ---------- server calls (text/plain JSON → no CORS preflight; works with Firebase Functions and Apps Script) ---------- */
+async function gwPost(url, action, payload) {
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, ...payload }), signal: ctl.signal });
+    const txt = await r.text(); let j;
+    try { j = JSON.parse(txt); } catch (e) { throw new Error('Server did not return a valid answer (' + r.status + ')'); }
+    if (!r.ok || j.ok === false) throw new Error(j.error || ('Server error ' + r.status));
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Server did not respond in time — check the internet and try again');
+    throw e;
+  } finally { clearTimeout(tm); }
+}
+const gwLoaded = {};
+function gwLoad(src, ready) {
+  if (ready()) return Promise.resolve();
+  if (gwLoaded[src]) return gwLoaded[src];
+  return gwLoaded[src] = new Promise((res, rej) => {
+    const s = document.createElement('script'), t = setTimeout(() => { delete gwLoaded[src]; rej(new Error('Checkout script timed out')); }, 12000);
+    s.src = src; s.async = true;
+    s.onload = () => { clearTimeout(t); ready() ? res() : (delete gwLoaded[src], rej(new Error('Checkout script not available'))); };
+    s.onerror = () => { clearTimeout(t); delete gwLoaded[src]; rej(new Error('Could not load the payment script — check the internet / ad-blocker')); };
+    document.head.appendChild(s);
+  });
+}
+
+/* ---------- payment window ---------- */
+const GW = { busy: false, ctx: null, settled: false };
+const gwEl = id => document.getElementById(id);
+function gwMsg(kind, text) {
+  const e = gwEl('gw_msg'); if (!e) return;
+  const c = { err: 'bg-red-50 text-red-700 border-red-200', ok: 'bg-emerald-50 text-emerald-700 border-emerald-200', warn: 'bg-amber-50 text-amber-800 border-amber-200', info: 'bg-blue-50 text-blue-700 border-blue-200' }[kind] || '';
+  e.className = text ? `mt-3 rounded-lg border px-3 py-2 text-sm whitespace-pre-line ${c}` : 'hidden'; e.textContent = text || '';
+}
+function gwBtn(b) { const e = gwEl('gw_pay'); if (e) { e.disabled = b; e.textContent = b ? '⏳ অপেক্ষা করুন…' : '💳 Pay Now'; } }
+const gwRead = () => ({
+  orderId: val('gw_oid').trim(), amount: Math.round(Number(val('gw_amt')) * 100) / 100, name: val('gw_nm').trim(),
+  mobile: val('gw_mb').replace(/[\s-]/g, '').replace(/^(\+91|91|0)(?=\d{10}$)/, '')
+});
+function gwValidate(f) {
+  const e = [];
+  if (!/^[A-Za-z0-9_\-\/.]{3,40}$/.test(f.orderId)) e.push('• Order ID 3–40 অক্ষর (ইংরেজি অক্ষর, সংখ্যা, - _ / .)');
+  if (!(f.amount >= 1 && f.amount <= 500000)) e.push('• Amount ₹1 থেকে ₹5,00,000 এর মধ্যে দিন');
+  if (f.name.length < 2) e.push('• Customer Name লিখুন');
+  if (!/^[6-9]\d{9}$/.test(f.mobile)) e.push('• সঠিক ১০ অঙ্কের মোবাইল নম্বর দিন');
+  return e;
+}
+A.gwOpenSale = id => {
+  const s = getSale(id); if (!s) return toast('Bill not found yet, try again', 'err');
+  const due = num(s.payments?.due);
+  A.gwOpen({ orderId: String(s.no || '').slice(0, 40), amount: due > 0 ? due : num(s.total), name: s.customerName || '', mobile: String(s.customerPhone || '').replace(/\D/g, '').slice(-10), saleId: id, customerId: s.customerId || '', due });
+};
+A.gwOpen = (o = {}) => {
+  if (!featOn('gateway')) return upgradeNotice('gateway');
+  if (!gwOn()) return toast('আগে Store Settings → Payment Gateway সেট করুন', 'err');
+  const c = gwCfg(); GW.busy = false; GW.settled = false; GW.ctx = { saleId: o.saleId || '', customerId: o.customerId || '', due: num(o.due) };
+  modal(`💳 অনলাইন পেমেন্ট — ${gwName(c.provider)} <span class="chip ${c.mode === 'live' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}">${c.mode === 'live' ? 'LIVE' : 'TEST'}</span>`, `
+    <div id="gw_form" class="space-y-3">
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="${LBL}">Order ID</label><input id="gw_oid" class="${IN}" maxlength="40" autocomplete="off" value="${esc(o.orderId || '')}"></div>
+        <div><label class="${LBL}">Amount (₹ INR)</label><input id="gw_amt" type="number" min="1" step="0.01" inputmode="decimal" class="${IN}" value="${o.amount ? esc(String(Math.round(num(o.amount) * 100) / 100)) : ''}"></div>
+        <div><label class="${LBL}">Customer Name</label><input id="gw_nm" class="${IN}" maxlength="60" autocomplete="off" value="${esc(o.name || '')}"></div>
+        <div><label class="${LBL}">Mobile Number</label><input id="gw_mb" type="tel" inputmode="numeric" class="${IN}" maxlength="16" autocomplete="off" value="${esc(o.mobile || '')}"></div>
+      </div>
+      <button id="gw_pay" class="${BP} w-full !py-3 !text-base" onclick="A.gwPay()">💳 Pay Now</button>
+      <p class="text-xs text-slate-500">কার্ড/UPI-র তথ্য এই সফটওয়্যার দেখে বা সংরক্ষণ করে না — পেমেন্ট ${gwName(c.provider)}-এর নিরাপদ উইন্ডোতে হয়।</p>
+    </div>
+    <div id="gw_msg" class="hidden" role="alert"></div>
+    <div id="gw_ok" class="hidden"></div>
+    <div id="gw_fb" class="hidden"></div>
+    <div class="flex justify-end mt-4"><button class="${BG}" onclick="A.closeModal()">Close</button></div>`, true);
+  setTimeout(() => { const e = gwEl(o.orderId ? (o.amount ? 'gw_pay' : 'gw_amt') : 'gw_oid'); if (e) e.focus(); }, 80);
+};
+A.gwPay = async () => {
+  if (GW.busy) return;
+  const f = gwRead(), errs = gwValidate(f); if (errs.length) return gwMsg('err', errs.join('\n'));
+  const c = gwCfg(); gwMsg('', ''); const fb = gwEl('gw_fb'); if (fb) fb.className = 'hidden';
+  GW.busy = true; GW.settled = false; gwBtn(true);
+  try {
+    const ord = await gwPost(c.create, 'create_order', { provider: c.provider, orderId: f.orderId, amount: f.amount, name: f.name, mobile: f.mobile });
+    if (c.provider === 'razorpay') {
+      if (!ord.razorpay_order_id) throw new Error('Server did not return razorpay_order_id');
+      await gwLoad('https://checkout.razorpay.com/v1/checkout.js', () => window.Razorpay);
+      gwRzp(f, ord, c);
+    } else {
+      if (!ord.payment_session_id) throw new Error('Server did not return payment_session_id');
+      await gwLoad('https://sdk.cashfree.com/js/v3/cashfree.js', () => window.Cashfree);
+      await gwCf(f, ord, c);
+    }
+  } catch (e) { GW.busy = false; gwBtn(false); gwFail(f, e.message || 'Unknown error'); }
+};
+function gwRzp(f, ord, c) {
+  const rzp = new window.Razorpay({
+    key: ord.key_id || c.rzpKey, amount: ord.amount, currency: ord.currency || 'INR',
+    name: S.settings.storeName || 'Store', description: 'Order ' + f.orderId, order_id: ord.razorpay_order_id,
+    prefill: { name: f.name, contact: '+91' + f.mobile }, notes: { orderId: f.orderId }, theme: { color: '#4f46e5' },
+    timeout: 600, retry: { enabled: true, max_count: 2 },
+    modal: {
+      escape: false, confirm_close: true,
+      ondismiss: () => { if (GW.settled) return; GW.settled = true; GW.busy = false; gwBtn(false); gwFail(f, 'পেমেন্ট উইন্ডো বন্ধ করা হয়েছে — পেমেন্ট সম্পন্ন হয়নি।'); }
+    },
+    handler: resp => { if (GW.settled) return; GW.settled = true; GW.busy = false; gwBtn(false); gwSuccess(f, c, { razorpay_payment_id: resp.razorpay_payment_id, razorpay_order_id: resp.razorpay_order_id, razorpay_signature: resp.razorpay_signature }); }
+  });
+  rzp.on('payment.failed', r => {
+    const er = (r && r.error) || {};
+    gwMsg('err', 'পেমেন্ট ব্যর্থ: ' + (er.description || 'ব্যাংক/UPI পেমেন্ট গ্রহণ করেনি') + (er.reason ? ' (' + er.reason + ')' : '') + '\nআবার চেষ্টা করতে পারেন, অথবা নিচের QR + UTR পদ্ধতি ব্যবহার করুন।');
+    gwFallback(f, 'অনলাইন পেমেন্ট ব্যর্থ হয়েছে। QR দিয়ে পাঠিয়ে UTR জমা দিন।');
+  });
+  rzp.open();
+}
+async function gwCf(f, ord, c) {
+  const cf = window.Cashfree({ mode: c.mode === 'live' ? 'production' : 'sandbox' });
+  let r; try { r = await cf.checkout({ paymentSessionId: ord.payment_session_id, redirectTarget: '_modal' }); } catch (e) { r = { error: { message: e.message } }; }
+  GW.busy = false; gwBtn(false);
+  if (r && r.error) return gwFail(f, 'পেমেন্ট ব্যর্থ বা বন্ধ করা হয়েছে' + (r.error.message ? ': ' + r.error.message : '') + '\nঅর্ডার: ' + ord.order_id);
+  if (r && (r.paymentDetails || r.redirect)) return gwSuccess(f, c, { cf_order_id: ord.order_id });          // চূড়ান্ত নিশ্চয়তা সার্ভার ভেরিফাই দেবে
+  gwFail(f, 'পেমেন্ট সম্পন্ন হয়নি।');
+}
+async function gwSuccess(f, c, ids) {
+  const form = gwEl('gw_form'), ok = gwEl('gw_ok'), fb = gwEl('gw_fb'); if (!ok) return;
+  if (form) form.className = 'hidden'; if (fb) fb.className = 'hidden'; gwMsg('', '');
+  const rows = Object.entries(ids).map(([k, v], i) => `<div class="flex items-center justify-between gap-2 border rounded-lg px-3 py-2 mt-2 bg-slate-50"><div class="min-w-0"><div class="text-[11px] text-slate-500">${esc(k)}</div><code id="gw_id${i}" class="text-xs break-all"></code></div><button class="${BG} !py-1" onclick="A.gwCopy('gw_id${i}')">কপি</button></div>`).join('');
+  ok.className = 'mt-2'; ok.innerHTML = `<div class="font-bold text-emerald-700 text-lg">✅ পেমেন্ট গ্রহণ করা হয়েছে (${esc(money(f.amount))})</div><div id="gw_vb" class="mt-2 rounded-lg border px-3 py-2 text-sm bg-blue-50 text-blue-700 border-blue-200">সার্ভারে যাচাই হচ্ছে…</div>${rows}<div id="gw_after" class="flex flex-wrap gap-2 mt-3"></div>`;
+  Object.values(ids).forEach((v, i) => { const e = gwEl('gw_id' + i); if (e) e.textContent = v || ''; });
+  const vb = gwEl('gw_vb'), set = (k, t) => { vb.className = 'mt-2 rounded-lg border px-3 py-2 text-sm whitespace-pre-line ' + ({ ok: 'bg-emerald-50 text-emerald-700 border-emerald-200', err: 'bg-red-50 text-red-700 border-red-200' }[k]); vb.textContent = t; };
+  try {
+    await gwPost(c.verify, 'verify', { provider: c.provider, orderId: f.orderId, ...ids });
+    set('ok', '✅ সার্ভার ভেরিফিকেশন সম্পন্ন — পেমেন্ট নিশ্চিত।\nহিসাবে তোলার জন্য নিচের বোতাম ব্যবহার করুন (স্বয়ংক্রিয়ভাবে বকেয়া কমে না)।');
+    const a = gwEl('gw_after');
+    if (a && GW.ctx && GW.ctx.customerId && GW.ctx.due > 0) a.innerHTML = `<button class="${BP}" onclick="A.collectForm('${esc(GW.ctx.customerId)}')">💰 Customer Payment-এ রেকর্ড করুন</button>`;
+  } catch (e) {
+    set('err', '❌ সার্ভার ভেরিফিকেশন ব্যর্থ: ' + e.message + '\nপেমেন্ট নিশ্চিত ধরবেন না — ' + gwName(c.provider) + ' Dashboard-এ মিলিয়ে নিন।');
+  }
+}
+function gwFail(f, reason) { gwMsg('err', reason + '\n\nবিকল্প: নিচে QR স্ক্যান করে পাঠিয়ে UTR জমা দিন।'); gwFallback(f, reason); }
+
+/* ---------- fallback: QR + UTR ---------- */
+function gwFallback(f, reason) {
+  const fb = gwEl('gw_fb'); if (!fb) return; GW.fb = f;
+  const st = S.settings, up = typeof qrUploaded === 'function' ? qrUploaded() : '', upi = String(st.upiId || '').trim();
+  let qr = '';
+  if (up) qr = `<img alt="QR" src="${esc(up)}" class="h-52 mx-auto rounded-lg border bg-white p-2">`;                         // দোকানের নিজস্ব QR — সবচেয়ে নিরাপদ
+  else if (upi && typeof qrcode !== 'undefined') {
+    try {
+      const q = qrcode(0, 'M'); q.addData('upi://pay?pa=' + encodeURIComponent(upi) + '&pn=' + encodeURIComponent(st.upiName || st.storeName || '') + '&am=' + num(f.amount).toFixed(2) + '&cu=INR&tn=' + encodeURIComponent('Order ' + f.orderId)); q.make();
+      qr = `<img alt="QR" src="${q.createDataURL(6, 12)}" class="h-52 mx-auto rounded-lg border bg-white p-2" style="image-rendering:pixelated">`;
+    } catch (e) { qr = ''; }
+  }
+  fb.className = 'mt-4 border-t pt-3';
+  fb.innerHTML = `<div class="font-semibold mb-1">📲 QR + UTR জমা দিন</div><div id="gw_fbr" class="rounded-lg border px-3 py-2 text-sm bg-amber-50 text-amber-800 border-amber-200"></div>
+    <ol class="text-sm list-decimal pl-5 my-2 space-y-1"><li>QR স্ক্যান করে <b>${esc(money(f.amount))}</b> পাঠান (GPay / PhonePe / Paytm / BHIM)।</li><li>অ্যাপে দেখানো <b>১২ সংখ্যার UTR / Ref No.</b> নিচে লিখুন।</li><li>ব্যাংকে মিলিয়ে নিশ্চিত করা হবে।</li></ol>
+    ${qr || '<div class="text-sm text-red-600 mb-2">QR সেট করা নেই — Store Settings-এ “UPI ID” বা “Your QR code image” দিন।</div>'}
+    ${upi ? `<div class="text-center text-sm mt-1">UPI ID: <b id="gw_upi"></b> <button class="${BG} !py-0.5" onclick="A.gwCopy('gw_upi')">কপি</button></div>` : ''}
+    <label class="${LBL} mt-3">UTR / Reference নম্বর (১২ সংখ্যা)</label><input id="gw_utr" class="${IN}" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="123456789012">
+    <button id="gw_utrbtn" class="${BP} w-full mt-2 !bg-emerald-600 hover:!bg-emerald-700" onclick="A.gwUtr()">✔ UTR জমা দিন</button><div id="gw_utrmsg" class="hidden"></div>`;
+  gwEl('gw_fbr').textContent = reason; const u = gwEl('gw_upi'); if (u) u.textContent = upi;
+  fb.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+A.gwUtr = async () => {
+  const f = GW.fb; if (!f) return; const c = gwCfg(), m = gwEl('gw_utrmsg'), utr = val('gw_utr').replace(/\s/g, '');
+  const say = (k, t) => { m.className = 'mt-2 rounded-lg border px-3 py-2 text-sm whitespace-pre-line ' + ({ ok: 'bg-emerald-50 text-emerald-700 border-emerald-200', err: 'bg-red-50 text-red-700 border-red-200', warn: 'bg-amber-50 text-amber-800 border-amber-200' }[k]); m.textContent = t; };
+  if (!/^\d{12}$/.test(utr)) return say('err', 'UTR / Ref No. অবশ্যই ১২ সংখ্যার হতে হবে।');
+  const payload = { provider: c.provider, orderId: f.orderId, amount: f.amount, name: f.name, mobile: f.mobile, utr, method: 'QR_UTR' };
+  if (!c.utr) return say('warn', 'UTR submit URL সেট নেই, তাই জমা হয়নি। এই তথ্য দোকানে পাঠান:\n' + JSON.stringify(payload));
+  const b = gwEl('gw_utrbtn'); b.disabled = true; b.textContent = '⏳ জমা হচ্ছে…';
+  try { await gwPost(c.utr, 'utr', payload); say('ok', '✅ UTR জমা হয়েছে। ব্যাংকে মিলিয়ে নিশ্চিত করা হবে — নিশ্চিত হওয়ার আগে পেমেন্ট চূড়ান্ত ধরবেন না।'); }
+  catch (e) { say('err', 'জমা ব্যর্থ: ' + e.message); }
+  finally { b.disabled = false; b.textContent = '✔ UTR জমা দিন'; }
+};
+A.gwCopy = async id => {
+  const e = gwEl(id); if (!e) return; const t = e.textContent;
+  try { await navigator.clipboard.writeText(t); toast('Copied', 'info'); }
+  catch (x) { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); try { document.execCommand('copy'); toast('Copied', 'info'); } catch (y) { } s.removeAllRanges(); }
+};
+
+
+/* =====================================================================
+   UPDATE 14 — Payment Gateway is now a PLAN FEATURE controlled by the Super Admin
+     • 🏷 Subscription Plans → Edit plan → tick "Payment Gateway (Razorpay / Cashfree)"
+       (the existing "apply to customers on this plan" tick pushes it to current customers)
+     • Owner sidebar: "💳 Payment Gateway" menu (🔒 + Upgrade button when the plan does not include it)
+     • Store Settings page: gateway card (or a locked card) right above Print Settings
+   ===================================================================== */
+const gwSettingsOrLocked = () => featOn('gateway') ? gwSettingsCard() : card(`<div class="flex flex-wrap items-center justify-between gap-2"><div><div class="font-semibold">💳 Payment Gateway (Razorpay / Cashfree) <span class="chip bg-slate-200 text-slate-600">🔒 Locked</span></div><p class="text-xs text-slate-500 mt-1">এই সুবিধা আপনার <b>${esc(S.store?.planName || '')}</b> প্ল্যানে নেই। চালু করতে প্ল্যান আপগ্রেড করুন বা সাপোর্টে যোগাযোগ করুন।</p></div><button class="${BP}" onclick="A.renewForm()">Upgrade / Renew Plan</button></div>`, 'mb-4');
+PAGES.paygw = () => ({
+  html: title('💳 Payment Gateway') + gwSettingsCard() + card(`<div class="font-semibold mb-2">কীভাবে চালু করবেন</div>
+    <ol class="list-decimal pl-5 text-sm space-y-1 text-slate-700">
+      <li>Razorpay বা Cashfree-র টেস্ট অ্যাকাউন্ট খুলে <b>Key Id / App ID</b> নিন (Secret এখানে নয়)।</li>
+      <li>সার্ভার (Google Apps Script বা Firebase Functions) বসিয়ে তার তিনটি HTTPS লিংক উপরে দিন।</li>
+      <li><b>🔌 Test connection</b> চেপে দেখুন সার্ভার প্রস্তুত কি না, তারপর <b>Save Gateway Settings</b>।</li>
+      <li>বিল সেভের পর Invoice Preview-তে <b>💳 অনলাইন পেমেন্ট</b> বোতাম আসবে।</li>
+    </ol>`, 'mt-4')
+});
