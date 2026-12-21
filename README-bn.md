@@ -1,4 +1,4 @@
-# NAMITA STORE & LADIES TAILOR — Razorpay পেমেন্ট মডিউল: সেটআপ গাইড
+# RAK-Book — Razorpay / Cashfree পেমেন্ট মডিউল: সেটআপ গাইড
 
 ## ফাইলগুলো
 
@@ -74,3 +74,44 @@
 | Store Settings | গাঢ় ধূসর-নীল |
 
 প্রতিটিতে গ্রেডিয়েন্ট, গোল আইকন, সাদা বোল্ড টেক্সট (ছায়াসহ), hover-এ উঠে আসা + উজ্জ্বলতা, চাপলে ছোট হওয়া ও কিবোর্ড ফোকাস রিং আছে। রং বদলাতে `app.js`-এর `QC` তালিকা বদলান।
+
+---
+
+# ৫. ERP-র ভেতরে গেটওয়ে বসানো (Razorpay বা Cashfree — যেকোনো একটা)
+
+## কোথায় পাবেন
+- **Store Settings** পেজে (নিচের দিকে, "Print Settings"-এর ঠিক উপরে) নতুন কার্ড: **💳 Payment Gateway (Razorpay / Cashfree)**। শুধু Owner দেখতে পাবে।
+- **বিল সেভ করার পর / Invoice Preview-তে** সবুজ **💳 অনলাইন পেমেন্ট** বোতাম (গেটওয়ে চালু থাকলেই দেখা যায়)। বকেয়া থাকলে বকেয়ার অঙ্ক, না থাকলে বিলের মোট অঙ্ক আগে থেকে বসে যায়; Order ID = বিল নম্বর, নাম/মোবাইল = গ্রাহকের।
+
+## কার্ডের ঘরগুলো
+| ঘর | কী দেবেন |
+|---|---|
+| Gateway | **Off / Razorpay / Cashfree** — যেটা চাইবেন সেটাই বাছুন |
+| Mode | Test (sandbox) অথবা Live |
+| Razorpay Key Id | শুধু Razorpay বাছলে: `rzp_test_…` / `rzp_live_…` (Secret পেস্ট করলে সফটওয়্যার সেভই করবে না) |
+| Create-order URL | `createOrder` ফাংশনের HTTPS লিংক |
+| Verify-payment URL | `verifyPayment`-এর লিংক (বাধ্যতামূলক — এটা ছাড়া পেমেন্ট নিশ্চিত হয় না) |
+| UTR submit URL | `submitUtr`-এর লিংক (ফলব্যাকের জন্য) |
+
+Apps Script ব্যবহার করলে তিনটি URL-এ একই `/exec` লিংক দিন। **🔌 Test connection** বোতামে সার্ভারের secrets ঠিকমতো বসেছে কি না দেখা যায় (কোনো secret দেখায় না)। তারপর **Save Gateway Settings**।
+
+ফলব্যাক QR-এর জন্য সফটওয়্যার উপরের Store Settings-এর **UPI ID** ও **QR ছবি** ব্যবহার করে — আলাদা করে দিতে হবে না।
+
+## সার্ভারে Cashfree চালাতে
+1. Cashfree Dashboard (Test/Sandbox) থেকে **App ID** ও **Secret Key** নিন।
+2. Firebase:
+   ```bash
+   firebase functions:secrets:set CASHFREE_APP_ID
+   firebase functions:secrets:set CASHFREE_SECRET
+   ```
+   এবং `functions/.env`-এ `CASHFREE_ENV=sandbox` (লাইভে `production`)। **ERP-র Mode (Test/Live)-ও একই রাখুন**, না মিললে পেমেন্ট উইন্ডো খুলবে না।
+3. `index.js` ৫টি secret-ই চায়। যে গেটওয়ে ব্যবহার করবেন না তার secret-এ `unused` লিখে দিন।
+4. Cashfree Dashboard → Webhooks: URL = `cashfreeWebhook`-এর লিংক।
+5. Razorpay-র মতোই ERP-তে Gateway = Cashfree বেছে URL তিনটি দিন (Key Id লাগে না)।
+
+> Cashfree-র API version, webhook header/সিগনেচার গণনা ও SDK কল আমি মনে থাকা নথি থেকে লিখেছি। ডিপ্লয়ের আগে Cashfree-র বর্তমান ডকুমেন্টেশনের সাথে মিলিয়ে নিন।
+
+## পেমেন্ট হওয়ার পর কী হয়
+- সফল: Razorpay হলে `razorpay_payment_id / order_id / signature`, Cashfree হলে অর্ডার আইডি দেখায়, এবং সার্ভারে যাচাই করে "✅ নিশ্চিত" বা "❌ ব্যর্থ" দেখায়।
+- **হিসাব স্বয়ংক্রিয়ভাবে বদলায় না।** যাচাই সফল হলে "💰 Customer Payment-এ রেকর্ড করুন" বোতাম আসে (বিলে বকেয়া থাকলে) — তাতে চেপে নিজে রেকর্ড করুন।
+- ব্যর্থ বা উইন্ডো বন্ধ করলে বাংলায় এরর + QR/UTR ফর্ম খোলে।

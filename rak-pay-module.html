@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>NAMITA STORE &amp; LADIES TAILOR — অনলাইন পেমেন্ট</title>
+<title>RAK-Book — অনলাইন পেমেন্ট</title>
 <style>
   :root{
     --brand:#4f46e5; --brand-d:#3730a3; --ok:#047857; --ok-bg:#ecfdf5; --err:#b91c1c; --err-bg:#fef2f2;
@@ -51,7 +51,7 @@
 
   <!-- ===================== পেমেন্ট ফর্ম ===================== -->
   <div class="card" id="payCard">
-    <h1><span id="storeName">NAMITA STORE &amp; LADIES TAILOR</span> <span id="modeBadge" class="badge"></span></h1>
+    <h1><span id="storeName">YOUR STORE NAME</span> <span id="modeBadge" class="badge"></span></h1>
     <p class="sub">অনলাইন পেমেন্ট — কার্ড / UPI / নেট ব্যাংকিং (Razorpay)</p>
 
     <label for="orderId">অর্ডার আইডি (Order ID)</label>
@@ -108,14 +108,14 @@
 
 <script>
 /* =====================================================================
-   NAMITA STORE & LADIES TAILOR — Razorpay Checkout + QR/UTR fallback (single file)
+   RAK-Book — Razorpay Checkout + QR/UTR fallback (single file)
 
    ⚠ নিরাপত্তা: এই ফাইলে শুধু PUBLIC key_id (rzp_test_… / rzp_live_…) থাকবে।
      key_secret, webhook secret — কখনোই এখানে বা কোনো ফ্রন্টএন্ড ফাইলে নয়।
      অর্ডার তৈরি ও সিগনেচার যাচাই সার্ভারে (Firebase Functions / Apps Script) হয়।
    ===================================================================== */
 const CONFIG = Object.freeze({
-  STORE_NAME: 'NAMITA STORE & LADIES TAILOR',
+  STORE_NAME: 'YOUR STORE NAME',   // এখানে নিজের দোকানের নাম দিন — পেমেন্ট উইন্ডোয় গ্রাহক এটা দেখবে
   THEME_COLOR: '#4f46e5',
 
   /* শুধু PUBLIC key id. প্রথমে অবশ্যই টেস্ট কী দিয়ে চালান */
@@ -128,7 +128,7 @@ const CONFIG = Object.freeze({
 
   /* ফলব্যাক QR: দোকানের নিজস্ব মার্চেন্ট QR ছবির লিংক (সবচেয়ে নিরাপদ) — অথবা UPI_ID দিলে QR তৈরি হবে */
   STATIC_QR_URL: '',
-  UPI_ID: '',                  // যেমন namita@okhdfcbank
+  UPI_ID: '',                  // যেমন yourshop@okhdfcbank
 
   CHECKOUT_TIMEOUT_SEC: 600,
   MAX_AMOUNT: 500000
