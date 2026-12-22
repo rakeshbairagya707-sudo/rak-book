@@ -2415,7 +2415,7 @@ async function waSend(to, text) {
   const phone = waPhone(to);
   if (c.provider === 'meta') {
     const r = await fetch(c.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + c.apiKey }, body: JSON.stringify({ messaging_product: 'whatsapp', to: phone, type: 'text', text: { body: text } }) });
-    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error?.message || 'Meta API error ' + r.status); return j;
+    const j = await r.json().catch(() => ({})); if (!r.ok) { const er = new Error(j.error?.message || 'Meta API error ' + r.status); er.metaCode = j.error?.code; er.status = r.status; throw er; } return j;
   }
   return waRelay({ action: 'send', to: phone, text, sender: c.sender, token: c.apiKey, provider: c.provider }, c.endpoint);
 }
@@ -2565,7 +2565,7 @@ PAGES.whatsapp = () => {
       <div class="md:col-span-2"><label class="${LBL}">API Key / Token</label><input id="wa_key" type="password" autocomplete="new-password" class="${IN}" value="${esc(c.apiKey)}" placeholder="stored in admin_config — readable only by the Super Admin account"></div>
       <div class="md:col-span-2"><label class="${LBL}">Public Relay URL (for OTP &amp; shop-side messages)</label><input id="wa_rl" class="${IN}" value="${esc(c.relay)}" placeholder="Needed only for Meta Cloud API. Leave empty for Custom / Apps Script — the Endpoint above is used."></div></div>
       <div class="mt-3 text-xs bg-amber-50 border border-amber-200 rounded-lg p-2 text-amber-800"><b>Security:</b> the API Key is saved in a Super-Admin-only document and is sent only from this admin panel. Shop owners, staff and customers never receive it — their OTP / order / receipt messages go through the Public Relay URL, whose server holds the key itself.</div>
-      <div class="mt-3 flex flex-wrap gap-2 items-end"><div class="flex-1 min-w-[200px]"><label class="${LBL}">Test mobile number</label><input id="wa_tp" class="${IN}" placeholder="9XXXXXXXXX"></div><button class="${BGR}" onclick="A.waTest()">📲 Send Test Message</button></div>`, 'mb-4') +
+      <div class="mt-3 flex flex-wrap gap-2 items-end"><div class="flex-1 min-w-[200px]"><label class="${LBL}">Test mobile number</label><input id="wa_tp" class="${IN}" inputmode="tel" autocomplete="off" placeholder="9XXXXXXXXX or 919XXXXXXXXX" value="${esc(WA_TP)}" oninput="A.waTp(this.value)"></div><button class="${BGR}" onclick="A.waTest()">📲 Send Test Message</button><div id="wa_tres" class="hidden w-full"></div></div>`, 'mb-4') +
     card(`<div class="font-semibold mb-3">Automation (On / Off)</div><div class="divide-y">${WA_TOGGLES.map(([k, l, d]) => `<div class="flex items-center justify-between gap-3 py-3"><div><div class="font-semibold text-sm">${l}</div><div class="text-xs text-slate-500">${d}</div></div>${swHTML('wt_' + k, T[k])}</div>`).join('')}</div>`, 'mb-4') +
     card(`<div class="font-semibold mb-2">🔐 Admin 2-Step Verification (optional)</div><div class="flex items-center justify-between gap-3 py-2"><div class="text-sm">Ask for a WhatsApp OTP after the email + password login of this admin panel</div>${swHTML('wa_2fa', c.adminTwoFA)}</div><div class="mt-2"><label class="${LBL}">Admin WhatsApp number</label><input id="wa_ap" class="${IN} md:w-72" value="${esc(c.adminPhone)}" placeholder="919XXXXXXXXX"></div><div class="text-xs text-slate-500 mt-2">Turn this on only after the OTP test works, otherwise you can lock yourself out.</div>`, 'mb-4') +
     `<details class="bg-white rounded-xl border border-slate-200 p-4 text-sm"><summary class="font-semibold cursor-pointer">📘 Relay contract (what your Apps Script / Cloud Function must implement)</summary><div class="mt-3 space-y-2 text-slate-600">
@@ -2587,7 +2587,62 @@ async function saveWa() {
   const b = writeBatch(db); b.set(doc(db, 'admin_config', 'whatsapp'), c); b.set(doc(db, 'public_config', 'whatsapp'), { endpoint: relayUrl(c), toggles: c.toggles, updatedAt: c.updatedAt }); await b.commit(); S.waCfg = c; return c;
 }
 A.waSave = () => run(async () => { await saveWa(); toast('WhatsApp & OTP settings saved'); });
-A.waTest = () => run(async () => { const p = val('wa_tp').trim(); if (p.replace(/\D/g, '').length < 10) throw new Error('Enter a test mobile number'); await saveWa(); await waSend(p, '✅ Test message from ' + (S.store?.storeName || 'Garment Store ERP') + ' — WhatsApp API is working.'); toast('Test message sent'); });
+/* ---- Super Admin → "Send Test Message" -------------------------------------------------------
+   ROOT CAUSE of "Enter a mobile number for the test": A.waTest was defined TWICE. The store-side WhatsApp page
+   (A.waStTest, below it in the file) used the same name and overwrote this one, so the Super Admin button ran the
+   store version, which reads #ws_test (not on this screen) → always "empty".  The store version is now A.waStTest.   */
+let WA_TP = '';                                                       // keeps the typed test number even when the page re-renders (e.g. after Save)
+A.waTp = v => { WA_TP = String(v || ''); };
+function waNormTest(raw) {                                            // → digits with country code, or '' when invalid
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '0') d = d.slice(1);                // 09563040571  → 9563040571
+  if (d.length === 10) d = '91' + d;                                  // 9563040571   → 919563040571
+  if (d.length === 12 && d.startsWith('91')) return /^91[6-9]\d{9}$/.test(d) ? d : '';   // 919563040571 stays as it is
+  if (d.length >= 11 && d.length <= 15 && !d.startsWith('91')) return d;                 // other country codes are kept
+  return '';
+}
+function waExplain(e, c) {                                            // turn raw errors into "what to fix" messages
+  const m = String((e && e.message) || e || ''), meta = c.provider === 'meta', relayEmpty = !String(c.relay || '').trim(), code = e && e.metaCode;
+  if (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(m)) {
+    return 'The browser could not reach the ' + (meta ? 'Meta Cloud API' : 'gateway / relay') + ' (network or CORS block).\n' +
+      (meta ? 'Meta\'s API usually cannot be called directly from a web page. ' + (relayEmpty
+        ? '"Public Relay URL" is EMPTY — deploy a relay (Apps Script web app, "Who has access: Anyone") that calls Meta with your token, paste its /exec URL into "Public Relay URL", press Save Settings and test again.'
+        : 'Check that the Public Relay URL is a deployed web app with access "Anyone" and that it returns JSON.')
+        : 'Check that the URL is correct and HTTPS, and that the Apps Script web app / gateway is deployed with access "Anyone" and allows browser (CORS) calls.');
+  }
+  if (code === 190 || (e && e.status === 401)) return 'Meta rejected the token (code ' + (code || 401) + '): the API Key / Token is wrong or expired. Generate a fresh (permanent) access token in Meta Business → System Users and paste it in "API Key / Token".\n' + m;
+  if (code === 131030) return 'Meta says this recipient is not in the allowed list (131030). While the WhatsApp number is in test mode, add the receiving number under Meta → WhatsApp → API Setup → "To", or move the number to production.';
+  if (code === 131047) return 'Meta says the 24-hour window is closed (131047): free-text messages only reach people who messaged you in the last 24 hours. Message the business number from this phone first, or send an approved template.';
+  if (code === 131026) return 'Meta could not deliver (131026): the number is not on WhatsApp or has blocked the business.\n' + m;
+  if (code === 100 || (e && e.status === 404)) return 'Meta says a parameter is invalid (' + (code || 404) + '). Check that the Endpoint is exactly https://graph.facebook.com/vXX.X/PHONE_NUMBER_ID/messages and the Phone Number ID is correct.\n' + m;
+  if (/Service error \((401|403)\)/.test(m)) return 'Access denied by the relay (' + m.match(/\((\d+)\)/)[1] + '). Redeploy the Apps Script web app with "Who has access: Anyone".';
+  if (/Service error \(404\)/.test(m)) return 'Relay URL not found (404). Copy the web app URL again (it ends with /exec) into "Public Relay URL" / "API Endpoint URL".';
+  if (/not configured/i.test(m)) return 'API Endpoint URL is empty. Fill it in, press Save Settings and test again.';
+  return m || 'Unknown error';
+}
+A.waTest = () => run(async () => {
+  const box = document.getElementById('wa_tres');
+  const out = (ok, text) => {
+    if (box) { box.className = 'w-full mt-1 rounded-lg border px-3 py-2 text-sm whitespace-pre-line ' + (ok ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'); box.textContent = text; }
+    toast(ok ? 'Test message sent' : (box ? 'Test failed — details are shown below the button' : text), ok ? 'ok' : 'err');
+  };
+  const el = document.getElementById('wa_tp') || document.getElementById('ws_test');      // wa_tp = this screen; ws_test only as a fallback if such an input is on screen
+  const raw = String((el && el.value) || WA_TP || '').trim();
+  if (el && el.value) WA_TP = el.value;
+  if (!raw) return out(false, 'Type the test mobile number in the "Test mobile number" box first (10 digits, or 91 + 10 digits).');
+  const phone = waNormTest(raw);
+  if (!phone) return out(false, '"' + raw + '" is not a valid mobile number. Use a 10-digit Indian mobile starting with 6–9 (9563040571) or the full number with country code (919563040571).');
+  const c = readWa();                                                                     // the values currently typed in the form
+  if (!c.endpoint) return out(false, 'API Endpoint URL is empty. Fill it in (for Meta: https://graph.facebook.com/vXX.X/PHONE_NUMBER_ID/messages), then test again.');
+  if (!c.apiKey) return out(false, 'API Key / Token is empty. Paste the access token, then test again.');
+  if (c.provider === 'meta' && !/graph\.facebook\.com\/.+\/messages/i.test(c.endpoint)) return out(false, 'For Meta Cloud API the endpoint must look like https://graph.facebook.com/vXX.X/PHONE_NUMBER_ID/messages');
+  try {
+    await saveWa();                                                                       // same validation as "Save Settings" — incl. the Admin 2-Step rule
+    const r = await waSend(phone, '✅ Test message from ' + (S.store?.storeName || 'RAK-Book') + ' — WhatsApp API is working.');
+    const empty = c.provider !== 'meta' && (!r || (typeof r === 'object' && !Object.keys(r).length));
+    out(true, '✅ Request accepted for +' + phone + (empty ? '\nThe relay answered without a confirmation — if nothing arrives on the phone, make sure it is deployed with access "Anyone" and returns JSON like {"ok":true}.' : '. Check the phone for the message.'));
+  } catch (e) { out(false, waExplain(e, c)); }
+});
 
 /* ===================== ADMIN SETTINGS PAGE ===================== */
 PAGES.adminset = () => {
@@ -3994,7 +4049,7 @@ PAGES.wastore = () => {
         <div class="ws-meta ${prov === 'meta' ? '' : 'hidden'} md:col-span-2 grid md:grid-cols-2 gap-3">${f('ws_pid', 'Phone Number ID', c.phoneNumberId || '')}${f('ws_bid', 'Business Account ID', c.businessAccountId || '')}${f('ws_tok', 'Access Token', '', 'password', hasSec && sec.accessToken ? '•••••• saved — leave blank to keep' : 'paste token')}</div>
         <div class="ws-gw ${prov === 'gateway' ? '' : 'hidden'} md:col-span-2 grid md:grid-cols-2 gap-3">${f('ws_gurl', 'Gateway send-message URL', c.gatewayUrl || '', 'url', 'https://…')}${f('ws_gin', 'Instance ID (if your gateway uses one)', c.instanceId || '')}${f('ws_gkey', 'Gateway API key', '', 'password', hasSec && sec.gatewayKey ? '•••••• saved — leave blank to keep' : 'paste key')}</div></div>
         <div class="text-xs bg-amber-50 border border-amber-200 rounded-lg p-2 mt-3 text-amber-800">🔒 Tokens / keys are encrypted (AES-GCM) before they are saved, are readable only by this store's owner and order staff, and are never shown again. Meta only allows free-text messages inside a 24-hour customer window — for first contact use an approved template or click-to-chat.</div>
-        <div class="flex flex-wrap items-end gap-2 mt-3"><div class="flex-1 min-w-[200px]">${f('ws_test', 'Send a test message to', '', 'tel', '10-digit mobile')}</div><button class="${BGR}" onclick="A.waTest()">✉ Send Test Message</button></div></div>`, 'mb-4') +
+        <div class="flex flex-wrap items-end gap-2 mt-3"><div class="flex-1 min-w-[200px]">${f('ws_test', 'Send a test message to', '', 'tel', '10-digit mobile')}</div><button class="${BGR}" onclick="A.waStTest()">✉ Send Test Message</button></div></div>`, 'mb-4') +
     card(`<div class="font-semibold mb-1">Message templates</div><div class="text-xs text-slate-500 mb-3">Placeholders: <code>{customer_name}</code> <code>{order_id}</code> <code>{amount}</code> <code>{otp}</code> <code>{store_name}</code> <code>{delivery_boy}</code></div>
       <div class="space-y-3">${WA_KINDS.map(([k, l]) => `<div class="border rounded-xl p-3"><div class="flex items-center justify-between mb-1"><b class="text-sm">${l}</b><label class="text-xs flex items-center gap-1"><input type="checkbox" id="wsk_${k}" ${c.on?.[k] === false ? '' : 'checked'}> send</label></div><textarea id="wst_${k}" rows="3" class="${IN}">${esc(c.tpl?.[k] || WA_DEF[k])}</textarea><button class="text-xs text-indigo-600 mt-1" onclick="A.waTplReset('${k}')">Reset to default</button></div>`).join('')}</div>`, 'mb-4') +
     card(`<div class="font-semibold mb-1">Waiting to be sent (${WS.outbox.length})</div><div class="text-xs text-slate-500 mb-2">Messages created by delivery boys (OTP, delivered…) arrive here and are sent with <b>your</b> WhatsApp — automatically in API mode, or by one tap in click-to-chat mode.</div>${WS.outbox.length ? WS.outbox.map(q => `<div class="flex items-center justify-between gap-2 border-t py-1 text-sm"><span>${esc(waLabel(q.kind))} • ${esc(q.name || '')} ${esc(q.phone)}</span><span class="text-xs text-slate-400">${fdt(q.ts)}</span></div>`).join('') : '<div class="text-sm text-slate-400">Nothing waiting.</div>'}`);
@@ -4016,7 +4071,7 @@ A.waStSave = () => run(async () => {
   const d = { storeId: SID, mode, provider, storePhone, phoneNumberId: val('ws_pid').trim(), businessAccountId: val('ws_bid').trim(), instanceId: val('ws_gin').trim(), gatewayUrl, tpl, on, sec: (sec.accessToken || sec.gatewayKey) ? await waEnc(sec) : null, updatedAt: Date.now() };
   await setDoc(sdoc('wa_config', 'main'), d); toast('WhatsApp settings saved');
 });
-A.waTest = () => run(async () => {
+A.waStTest = () => run(async () => {
   const ph = val('ws_test').replace(/\D/g, ''); if (ph.length < 10) throw new Error('Enter a mobile number for the test');
   const text = `✅ Test message from ${S.settings.storeName} (Rak Book). WhatsApp integration is working.`;
   if (!waApiReady()) { if (document.querySelector('input[name=wsm]:checked')?.value === 'api') throw new Error('Save your API settings first, then send the test'); window.open(wa(ph, text), '_blank'); return; }
