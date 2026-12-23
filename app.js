@@ -3,7 +3,7 @@
    Single-file logic (app.js). Hosting: GitHub Pages (static).
    ===================================================================== */
 import { initializeApp, getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInWithCustomToken, signOut, createUserWithEmailAndPassword, setPersistence, browserSessionPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signInWithCustomToken, sendPasswordResetEmail, signOut, createUserWithEmailAndPassword, setPersistence, browserSessionPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, writeBatch, query, where, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ===================== 1. CONFIG  (EDIT THESE) ===================== */
@@ -280,19 +280,15 @@ async function waRelay(p, url) {
   return j;
 }
 function loginForm(m) {
-  if (m === 'p') return `<form onsubmit="event.preventDefault();A.otpLogin()" class="space-y-3">
-    <div><label class="${LBL}">Owner registered mobile number</label><input id="lgPh" type="tel" class="${IN}" autocomplete="tel" required></div>
-    <div id="lgOtpBox" class="hidden"><label class="${LBL}">6-digit OTP (sent on WhatsApp)</label><input id="lgOtp" inputmode="numeric" maxlength="6" class="${IN}" autocomplete="one-time-code"></div>
-    <button id="lgBtn" class="${BP} w-full py-3">Send OTP</button></form>`;
   return `<form onsubmit="event.preventDefault();A.login()" class="space-y-3">
     <div><label id="lgL" class="${LBL}">${m === 'o' ? 'Owner Email' : view === 'staff' ? 'Phone Number (Login ID)' : 'Login ID / Phone'}</label><input id="lgId" type="${m === 'o' ? 'email' : 'text'}" class="${IN}" autocomplete="username" required></div>
     <div><label class="${LBL}">Password</label><input id="lgPw" type="password" class="${IN}" autocomplete="current-password" required></div>
-    <button class="${BP} w-full py-3">Login</button></form>`;
+    <button class="${BP} w-full py-3">Login</button>${m === 'o' ? '<div class="text-center"><button type="button" class="text-xs text-indigo-600 underline" onclick="A.forgotPw()">Forgot password?</button></div>' : ''}</form>`;
 }
 function renderLogin() {
   const dv = view === 'delivery', sv = view === 'staff', single = dv || sv, m0 = single ? 's' : 'o';
   S.loginMode = m0;
-  const tabs = [['o', 'Owner'], ['s', 'Staff'], ...(waOn('otp') ? [['p', 'Mobile OTP']] : [])];
+  const tabs = [['o', 'Owner'], ['s', 'Staff']];
   $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-indigo-600 to-slate-800">
   <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
     <div class="text-center mb-4"><div class="text-4xl">${dv ? '🛵' : sv ? '🧑‍💼' : '👗'}</div><h1 class="text-xl font-bold mt-1">${esc(S.settings.storeName)}</h1>
@@ -318,17 +314,13 @@ A.login = () => run(async () => {
     await signInWithEmailAndPassword(auth, `${lid}.${ix.data().ver}@${STAFF_DOMAIN}`, pw);
   }
 });
-/* Owner: mobile + WhatsApp OTP login. The relay verifies the OTP and returns a Firebase custom token (see the help box on the WhatsApp & OTP API page). */
-A.otpLogin = () => run(async () => {
-  const ph = waPhone(val('lgPh')), box = $('#lgOtpBox');
-  if (ph.length < 10) throw new Error('Enter your registered mobile number');
-  if (box.classList.contains('hidden')) {
-    await waRelay({ action: 'otp_send', phone: ph, purpose: 'owner_login' });
-    box.classList.remove('hidden'); $('#lgBtn').textContent = 'Verify & Login'; toast('OTP sent on WhatsApp', 'info'); return;
-  }
-  const r = await waRelay({ action: 'otp_verify', phone: ph, otp: val('lgOtp').trim(), purpose: 'owner_login' });
-  if (!r.customToken) throw new Error('OTP verified, but the server did not return a login token');
-  await setPersistence(auth, browserLocalPersistence); await signInWithCustomToken(auth, r.customToken);
+/* Owner password reset by e-mail (Firebase built-in — no server needed). Replaces the old "mobile + OTP + custom token" owner login,
+   which can only work with a Cloud Function / Admin SDK backend. */
+A.forgotPw = () => run(async () => {
+  const email = val('lgId').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Type your owner e-mail in the box above first, then tap "Forgot password?"');
+  try { await sendPasswordResetEmail(auth, email); } catch (e) { if (!String(e && e.code).includes('user-not-found')) throw e; }
+  toast('If this e-mail is registered, a password-reset link has been sent. Check Inbox and Spam.', 'info');
 });
 /* Optional Admin 2-step verification (checked after the normal email + password login) */
 async function need2fa() {
@@ -2000,7 +1992,7 @@ function renderShop() {
   const st = SH.st;
   if (SH.blocked) { $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="bg-white rounded-2xl shadow p-8 max-w-md text-center"><div class="text-5xl">🏬</div><h1 class="text-xl font-bold mt-3">${esc(SH.blocked.t)}</h1><p class="text-sm text-slate-500 mt-2">${esc(SH.blocked.m)}</p></div></div>`; return; }
   $('#app').innerHTML = `<div class="min-h-screen pb-16"><header class="bg-white shadow-sm sticky top-0 z-30"><div class="max-w-6xl mx-auto px-3 pt-3 pb-2 flex items-center gap-2"><div class="min-w-0 flex-1"><div class="font-bold text-lg truncate">${esc(st.storeName)}</div><div class="text-xs text-slate-500 truncate">${esc(st.tagline || '')}</div></div>
-  <div class="flex items-center gap-1.5 shrink-0"><button class="${BG} whitespace-nowrap" onclick="A.shMy()">📦 My Orders</button>${waOn('otp') ? `<button class="${BG} whitespace-nowrap" onclick="A.shTrack()">🔎 Find</button>` : ''}${st.returnsOn && SH.retPlan !== false ? `<button class="${BG} whitespace-nowrap" onclick="A.shRetForm()">↩ Return</button>` : ''}<button class="${BP} relative whitespace-nowrap" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div></div>
+  <div class="flex items-center gap-1.5 shrink-0"><button class="${BG} whitespace-nowrap" onclick="A.shMy()">📦 My Orders</button>${waOn('otp') && S.waPub?.tokenSupport === true ? `<button class="${BG} whitespace-nowrap" onclick="A.shTrack()">🔎 Find</button>` : ''}${st.returnsOn && SH.retPlan !== false ? `<button class="${BG} whitespace-nowrap" onclick="A.shRetForm()">↩ Return</button>` : ''}<button class="${BP} relative whitespace-nowrap" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div></div>
   <div class="max-w-6xl mx-auto px-3 pb-2"><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-lg pointer-events-none">🔍</span><input type="search" class="${IN} w-full !pl-10 !py-3 !text-base !rounded-xl" style="font-size:16px" placeholder="Search products by name, brand or colour…" value="${esc(SH.q)}" oninput="A.shQ(this.value)" autocomplete="off"></div></div>
   <div id="shCats" class="max-w-6xl mx-auto px-3 pb-2 flex gap-2 overflow-x-auto">${shopCats()}</div></header>
   <main class="max-w-6xl mx-auto p-3"><div id="shGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">${shopGrid()}</div></main>
@@ -2553,7 +2545,7 @@ A.remindOne = id => run(async () => { const s = S.stores.find(x => x.id === id);
 A.remindAll = () => { const l = expList(); if (!confirm('Send a WhatsApp reminder to ' + l.length + ' customer(s)?')) return; run(async () => { let ok = 0, bad = 0; for (const s of l) { try { await waSend(s.phoneNumber, remindText(s)); ok++; } catch (e) { bad++; } } toast(ok + ' sent' + (bad ? ', ' + bad + ' failed' : ''), bad ? 'err' : 'ok'); }); };
 
 /* ===================== WHATSAPP & OTP API PAGE ===================== */
-const WA_TOGGLES = [['otp', '🔑 Login OTP Verification', 'Owner mobile + OTP login, and buyer OTP on the online store'], ['welcome', '👋 New Subscription & Store Link Welcome Message', 'Sent to the customer right after you create an account'], ['expiry', '⏰ Subscription Expiry Reminder', 'Auto-sent once a day, up to the reminder days before expiry (while this panel is open)'], ['order', '🛒 Online Store Order Notification', 'To the shopkeeper and to the buyer'], ['receipt', '🧾 POS Digital Receipt Share', 'One-tap auto-send button in POS']];
+const WA_TOGGLES = [['otp', '🔑 Buyer Mobile OTP (online store)', 'Buyer mobile verification at checkout. (Owner mobile-OTP login is not available — owners use e-mail + password.)'], ['welcome', '👋 New Subscription & Store Link Welcome Message', 'Sent to the customer right after you create an account'], ['expiry', '⏰ Subscription Expiry Reminder', 'Auto-sent once a day, up to the reminder days before expiry (while this panel is open)'], ['order', '🛒 Online Store Order Notification', 'To the shopkeeper and to the buyer'], ['receipt', '🧾 POS Digital Receipt Share', 'One-tap auto-send button in POS']];
 const swHTML = (id, on) => `<label class="relative inline-flex items-center cursor-pointer flex-shrink-0"><input type="checkbox" id="${id}" class="sr-only peer" ${on ? 'checked' : ''}><div class="w-11 h-6 bg-slate-300 peer-checked:bg-indigo-600 rounded-full after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:w-5 after:h-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div></label>`;
 PAGES.whatsapp = () => {
   const c = S.waCfg || {}, T = c.toggles || {};
@@ -2571,10 +2563,9 @@ PAGES.whatsapp = () => {
     `<details class="bg-white rounded-xl border border-slate-200 p-4 text-sm"><summary class="font-semibold cursor-pointer">📘 Relay contract (what your Apps Script / Cloud Function must implement)</summary><div class="mt-3 space-y-2 text-slate-600">
       <p>The app POSTs JSON (<code>Content-Type: text/plain</code>, so no CORS pre-flight) and expects JSON back: <code>{"ok":true}</code> or <code>{"ok":false,"error":"..."}</code>.</p>
       <pre class="bg-slate-100 rounded p-2 text-xs overflow-x-auto">{ action:'send', to:'91XXXXXXXXXX', text:'...', storeId?, kind? }
-{ action:'otp_send',   phone, purpose:'owner_login' | 'buyer' | 'admin_2fa', storeId? }
+{ action:'otp_send',   phone, purpose:'buyer' | 'admin_2fa', storeId? }
 { action:'otp_verify', phone, otp, purpose, storeId?, wantToken? }
-   → for owner_login the reply must include  customToken  (Firebase Admin createCustomToken for the owner's uid)
-   → for buyer + wantToken the reply must include customToken with claim  buyerPhone = last 10 digits</pre>
+   → OPTIONAL: "🔎 Find my order" (buyer + wantToken) needs a Cloud Function that returns customToken (claim buyerPhone = last 10 digits). The button stays hidden until public_config/whatsapp has tokenSupport = true.</pre>
       <p>Your relay must generate / expire the OTP (e.g. 5 minutes, max 3 tries), rate-limit requests, and map the phone to the registered owner. OTP verification and custom tokens can only be done safely on a server — never in this browser code.</p></div></details>`;
   return { html };
 };
@@ -2634,7 +2625,7 @@ A.waTest = () => run(async () => {
   if (!phone) return out(false, '"' + raw + '" is not a valid mobile number. Use a 10-digit Indian mobile starting with 6–9 (9563040571) or the full number with country code (919563040571).');
   const c = readWa();                                                                     // the values currently typed in the form
   if (!c.endpoint) return out(false, 'API Endpoint URL is empty. Fill it in (for Meta: https://graph.facebook.com/vXX.X/PHONE_NUMBER_ID/messages), then test again.');
-  if (!c.apiKey) return out(false, 'API Key / Token is empty. Paste the access token, then test again.');
+  if (!c.apiKey && c.provider === 'meta') return out(false, 'API Key / Token is empty. Paste the Meta access token, then test again.');   // Apps Script relays keep the token on their own server
   if (c.provider === 'meta' && !/graph\.facebook\.com\/.+\/messages/i.test(c.endpoint)) return out(false, 'For Meta Cloud API the endpoint must look like https://graph.facebook.com/vXX.X/PHONE_NUMBER_ID/messages');
   try {
     await saveWa();                                                                       // same validation as "Save Settings" — incl. the Admin 2-Step rule
