@@ -1276,13 +1276,13 @@ A.posCheckout = () => run(async () => {
 
 /* ---- invoice (58mm / 80mm thermal, A4, A5) — follows the Display tick marks ---- */
 /* QR on the invoice: UPI pay-link with the bill amount when the store has a UPI ID, otherwise a plain text QR that shows store / bill no / amount */
-function billQR(s) {
+function billQR(s, opts) {
   try {
     if (!qrOn()) return null;                                       // Print UPI QR switch is OFF → no QR block in preview or print
     if (typeof qrcode === 'undefined') return qrFallback(s);        // QR library not loaded → shop's uploaded QR image
-    const st = S.settings, due = num(s.payments?.due), amt = due > 0 ? due : num(s.total), upi = String(st.upiId || '').trim();
+    const st = S.settings, due = num(s.payments?.due), amt = due > 0 ? due : num(s.total), upi = String(st.upiId || '').trim(), quick = !!(opts && opts.quick) && !(due > 0);   // quick = paid bill → open-amount QR
     if (!upi && qrUploaded()) return qrFallback(s);                 // no UPI ID but an uploaded QR image → print that
-    const text = upi ? `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(st.storeName || '')}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + s.no)}` : `${st.storeName}\nBill: ${s.no}\nAmount: Rs. ${amt.toFixed(2)}`;
+    const text = upi ? `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(st.storeName || '')}${quick ? '' : '&am=' + amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + s.no)}` : `${st.storeName}\nBill: ${s.no}${quick ? '' : '\nAmount: Rs. ' + amt.toFixed(2)}`;
     const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = '';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
     return { png: qrPngImg(q, n), img: `<img alt="QR" style="display:block;width:100%" src="${q.createDataURL(6, 12)}">`, svg: `<svg xmlns="http://www.w3.org/2000/svg" style="display:block;width:100%;height:auto" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`, label: upi ? (due > 0 ? 'Scan to pay due ' : 'Scan to pay ') + money(amt) + ' (UPI)' : 'Scan to see bill amount ' + money(amt) };
@@ -1298,6 +1298,7 @@ const nameAl = () => { const a = String(PS.nameAlign || 'center').toLowerCase().
 const prevOn = s => S.settings.prevDueOn !== false && num(s.prevDue) > 0;
 function thermalHTML(s, p) {
   const C = p === '58' ? 32 : 42, st = S.settings, V = VIEW, T = billTot(s), out = [];
+  const rs = n => 'Rs. ' + num(n).toFixed(2);                      // thermal slip: every amount shows exactly 2 decimals
   const add = (t, cls = '') => out.push(`<div${cls ? ` class="${cls}"` : ''}>${esc(t) || ' '}</div>`);
   const wrap = t => { const res = []; let cur = ''; plain(t).split(' ').forEach(w => { while (w.length > C) { if (cur) { res.push(cur); cur = ''; } res.push(w.slice(0, C)); w = w.slice(C); } if (!w) return; if (!cur) cur = w; else if (cur.length + 1 + w.length <= C) cur += ' ' + w; else { res.push(cur); cur = w; } }); if (cur) res.push(cur); return res; };
   const left = (t, cls) => wrap(t).forEach(x => add(x, cls));
@@ -1307,7 +1308,9 @@ function thermalHTML(s, p) {
   const W = C === 32 ? [8, 5, 9, 10] : [14, 6, 10, 12];             // item indent, qty, rate, amount
   const cols = (a, q, r, m, cls) => { const t = a.padEnd(W[0]).slice(0, W[0]) + [[q, W[1]], [r, W[2]], [m, W[3]]].map(([v, w]) => ' ' + String(v).padStart(w - 1)).join(''); add(t, cls); };
   const n2 = v => num(v).toFixed(2), net = l => Math.max(0, num(l.price) * l.qty - num(l.disc));
-  if (invName()) out.push(`<div class="rcpt-name" style="white-space:normal;word-break:break-word;display:block;width:100%;box-sizing:border-box;font-weight:800;font-size:${num(PS.nameSize) || 100}%;text-align:${nameAl()}">${esc(invName())}</div>`); [...hdrLines(), st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(x => x && !/thank\s*you/i.test(x)).forEach(x => mid(x));
+  out.push('<div class="receipt-header">');                           // header lives in its own block: store name, address, phone — never touched by the QR / footer code
+  if (invName()) out.push(`<div class="rcpt-name" style="white-space:normal;word-break:break-word;display:block;width:100%;box-sizing:border-box;font-weight:800;font-size:${num(PS.nameSize) || 130}%;text-align:${nameAl()}">${esc(invName())}</div>`); [...hdrLines(), st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(x => x && !/thank\s*you/i.test(x)).forEach(x => mid(x));
+  out.push('</div>');
   line(); left('Bill No: ' + s.no, 'b'); left('Date: ' + rdate(s.ts)); left('Customer: ' + (s.customerName || 'Walk-in') + (s.customerPhone ? ' (' + s.customerPhone + ')' : '')); if (s.customerPin) left('PIN: ' + s.customerPin);
   line(); cols('Item', 'Qty', 'Rate', 'Amount', 'b'); line();
   s.lines.forEach((l, i) => {
@@ -1328,12 +1331,17 @@ function thermalHTML(s, p) {
   if (T.saved > 0) { line('*'); mid('YOU SAVED ' + rs(T.saved), 'b'); line('*'); }
   if (bankLines().length) { line(); mid('BANK DETAILS', 'b'); bankLines().forEach(x => left(x)); }
   line(); out.push('<div class="inv-foot">');
-  const fl = footLines(), q = billQR(s);
+  const fl = footLines(), q = billQR(s, { quick: true });
   fl.filter(x => !x.tail).forEach(x => mid(x.text));                                               // exchange policy / notes
-  if (q) { out.push(`<div class="qr" style="width:130px;margin:2mm auto;image-rendering:pixelated;filter:contrast(150%)">${q.png || q.svg}</div>`); mid(q.label); }   // QR sits right above "Thank you"
+  if (q) {                                                                                         // QR sits right above "Thank you" — printed for paid AND unpaid bills
+    const cap = (String(st.upiId || '').trim() || qrUploaded()) ? (due > 0 ? 'Scan to pay Rs. ' + due.toFixed(2) + ' (UPI)' : 'UPI / Quick Pay QR') : q.label;
+    out.push('<div class="receipt-qr">');
+    out.push(`<div class="qr" style="width:130px;margin:2mm auto;padding:4px;border:1px solid #333;background:#fff;box-sizing:content-box;image-rendering:pixelated;filter:contrast(150%)">${q.png || q.svg}</div>`); mid(cap, 'b');
+    out.push('</div>');
+  }
   fl.filter(x => x.tail).forEach(x => mid(x.text, x.bold ? 'b' : ''));                              // thank-you line is always last
   out.push('</div>');
-  return `<div class="rcpt-sheet"><div class="inv rcpt rcpt-${p}">${out.join('')}</div><div class="rcpt-feed"></div></div>`;
+  return `<div class="rcpt-sheet"><div class="inv rcpt rcpt-${p} receipt">${out.join('')}</div><div class="rcpt-feed"></div></div>`;
 }
 function invoiceHTML(s, fmt) {
   if (['58', '80'].includes(normPaper(fmt))) return thermalHTML(s, normPaper(fmt));
@@ -3129,9 +3137,10 @@ function applyBiz() {
   const n = NAV.find(x => x.id === 'inventory'); if (n && n.label !== bizOf().inv) { n.label = bizOf().inv; const nv = $('#side nav'); if (nv && S.user && !S.user.isDelivery) { nv.innerHTML = navHTML(navAllowed()); updateBadges(); } }
 }
 const gstSplit = s => {
-  const t = num(s.tax); if (!t) return [];
+  const t = r2(num(s.tax)); if (!t) return [];
   const a = String(S.settings.gstin || '').slice(0, 2), b = String(s.customerGstin || '').slice(0, 2), inter = /^\d\d$/.test(a) && /^\d\d$/.test(b) && a !== b;
-  return inter ? [['IGST', r2(t)]] : [['CGST', r2(t / 2)], ['SGST', r2(t / 2)]];
+  const paise = Math.round(t * 100), cgP = Math.floor(paise / 2);    // CGST = half rounded down to the paisa; SGST = total GST − CGST → 29.59 + 29.60 = 59.19 always matches
+  return inter ? [['IGST', t]] : [['CGST', cgP / 100], ['SGST', (paise - cgP) / 100]];
 };
 const bankLines = () => { const s = S.settings || {}; if (!s.showBank) return []; return [s.bankHolder && 'A/C Name: ' + s.bankHolder, s.bankName && 'Bank: ' + s.bankName, s.bankAcc && 'A/C No: ' + s.bankAcc, s.bankIfsc && 'IFSC: ' + s.bankIfsc, s.upiId && 'UPI: ' + s.upiId].filter(Boolean); };
 const bankBlock = (th, FS) => { const L = bankLines(); return L.length ? `<div style="margin-top:6px;font-size:${FS - 1}px;border-top:1px dashed #000;padding-top:4px"><b>Bank Details</b>${L.map(x => `<div>${esc(x)}</div>`).join('')}</div>` : ''; };
@@ -4470,7 +4479,7 @@ A.peRecent = () => A.purHist();
   @media print{
     html,body{height:auto!important;overflow:visible!important}
     #printArea{overflow:visible!important}
-    #printArea .rcpt{box-sizing:content-box;margin:0 auto!important;padding:2mm 1mm 8mm 1mm!important;overflow:visible!important}
+    #printArea .rcpt{box-sizing:border-box;margin:0 auto!important;padding:10px!important;overflow:visible!important}
     #printArea .rcpt>div{overflow:visible!important}
     #printArea .rcpt .qr{width:26mm;margin:2mm auto}
   }`;
@@ -5070,3 +5079,29 @@ PAGES.paygw = () => ({
       <li>বিল সেভের পর Invoice Preview-তে <b>💳 অনলাইন পেমেন্ট</b> বোতাম আসবে।</li>
     </ol>`, 'mt-4')
 });
+
+/* =====================================================================
+   UPDATE 15 — thermal slip: outer border, protected header, framed QR, print safety
+   width = N characters + side padding + border, with border-box → the 32 / 42 character columns stay exactly as before
+   ===================================================================== */
+{
+  const st = document.createElement('style');
+  st.textContent = `
+  .rcpt{box-sizing:border-box;border:1px solid #333;border-radius:2px;padding:10px;background:#fff;overflow:visible;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .rcpt-80{width:calc(42ch + 22px);font-size:2.6mm}
+  .rcpt-58{width:calc(32ch + 22px);font-size:2.4mm}
+  .receipt-header{display:block;position:relative;z-index:2;clear:both;overflow:visible;padding-top:1px;margin-bottom:2px;break-inside:avoid;page-break-inside:avoid}
+  .receipt-header .rcpt-name{line-height:1.25;overflow:visible}
+  .receipt-qr{display:block;position:relative;clear:both;text-align:center;overflow:visible;break-inside:avoid;page-break-inside:avoid}
+  .receipt-qr .qr{border:1px solid #333;padding:4px;background:#fff;box-sizing:content-box}
+  @media print{
+    html,body{overflow:visible!important}
+    .rcpt-sheet{overflow:visible!important}
+    #printArea .rcpt{box-sizing:border-box!important;border:1px solid #333!important;border-radius:2px!important;padding:10px!important;margin:0 auto!important;overflow:visible!important;break-inside:avoid;page-break-inside:avoid}
+    #printArea .rcpt-80{width:calc(42ch + 22px)!important}
+    #printArea .rcpt-58{width:calc(32ch + 22px)!important}
+    #printArea .receipt-header,#printArea .receipt-qr,#printArea .inv-foot{overflow:visible!important;break-inside:avoid;page-break-inside:avoid}
+    #printArea .rcpt .qr{border:1px solid #333!important;padding:4px!important;background:#fff!important;box-sizing:content-box!important}
+  }`;
+  document.head.appendChild(st);
+}
