@@ -1,4 +1,5 @@
 rules_version = '2';
+// !! Replace ANY test-mode rule (the one ending in "if request.time < <expiry date>") with this file. Test mode lets everyone read/write everything and, on expiry, locks the whole app.
 // =====================================================================
 //  Garment Store ERP — Firestore Security Rules (multi-store, subscription-aware)
 //  Paste into: Firebase Console -> Firestore Database -> Rules -> Publish
@@ -47,6 +48,8 @@ service cloud.firestore {
     // plan switches (stores created before plans existed have no 'features' map -> everything stays on)
     function featureOn(sid, k) { return storeDoc(sid).get('features', {'staff': true, 'online': true, 'whatsapp': true}).get(k, false) == true; }
     function onlineOn(sid) { return featureOn(sid, 'online'); }
+    // FIX-5: store switches published by the owner (store_public/settings) — a missing flag means "ON"
+    function pubFlag(sid, k) { return get(/databases/$(database)/documents/stores/$(sid)/store_public/settings).data.get(k, true) != false; }
     // non-delivery staff only work while the plan includes Multi-Staff Management
     function staffMember(sid) { return isStaff(sid) && !isDelivery(sid) && featureOn(sid, 'staff'); }
     function hasPerm(sid, k) { return staffUser(sid).permissions.get(k, false) == true; }
@@ -89,7 +92,11 @@ service cloud.firestore {
 
     // ---------------- renewal payment submissions ----------------
     match /renewal_requests/{id} {
-      allow create: if ownerOk(request.resource.data.storeId) && request.resource.data.status == 'pending';
+      allow create: if ownerOk(request.resource.data.storeId) && request.resource.data.status == 'pending'
+                       // FIX-4: only the fields the app sends, sane sizes. Closes: junk / script payloads in free-text fields that the Super Admin panel later renders.
+                       && request.resource.data.keys().hasOnly(['storeId', 'licenseId', 'storeName', 'ownerEmail', 'phoneNumber', 'planName', 'days', 'amount', 'refNo', 'status', 'ts'])
+                       && request.resource.data.refNo is string && request.resource.data.refNo.size() <= 60
+                       && request.resource.data.days is number && request.resource.data.amount is number && request.resource.data.amount >= 0;
       allow read, update, delete: if isSuper();
     }
 
@@ -263,7 +270,27 @@ service cloud.firestore {
         allow create: if live(sid) && onlineOn(sid)
                       && request.resource.data.status == 'Pending' && request.resource.data.source == 'online'
                       && request.resource.data.lines is list && request.resource.data.total is number
-                      && !('finalized' in request.resource.data) && !('assignedDeliveryBoyId' in request.resource.data);
+                      && !('finalized' in request.resource.data) && !('assignedDeliveryBoyId' in request.resource.data)
+                      // FIX-1 (public order form, no login): the anonymous buyer may write ONLY the fields the storefront really sends.
+                      //   Closes: forged payment/delivery state (upiPaid, payConfirmedBy, collected, deliveredAt, boyRcv, settled, otp* ...)
+                      //   and arbitrary-field / oversized-document spam through the open create rule.
+                      && request.resource.data.keys().hasOnly(['no', 'source', 'status', 'type', 'customer', 'note', 'lines', 'subtotal', 'delivery', 'total',
+                                                               'payMode', 'payMethod', 'upiUtr', 'payShot', 'proofUrl', 'payVerified', 'upiIdUsed', 'upiVpa',
+                                                               'orderRef', 'paymentMethod', 'payStatus', 'expectedAmount', 'date', 'ts', 'storeId', 'buyerPhone'])
+                      // FIX-2: a new order can never arrive pre-paid / pre-verified (only the shop or the delivery boy can confirm payment later).
+                      //   Closes: buyer marking their own order PAID / verified to get goods without paying.
+                      && request.resource.data.get('payMode', 'COD') == 'COD'
+                      && request.resource.data.get('payVerified', false) == false
+                      && request.resource.data.get('payStatus', 'COD_PENDING') in ['COD_PENDING', 'PENDING_PAYMENT_CONFIRMATION']
+                      // FIX-3: sane size / amount / store binding.  Closes: negative or absurd totals, 10k-line documents, orders stamped with another store's id.
+                      && request.resource.data.lines.size() >= 1 && request.resource.data.lines.size() <= 100
+                      && request.resource.data.total >= 0 && request.resource.data.total <= 10000000
+                      && request.resource.data.get('expectedAmount', request.resource.data.total) == request.resource.data.total
+                      && request.resource.data.get('storeId', sid) == sid
+                      // FIX-5: server-side enforcement of the owner's payment switches (Online Payment / COD).
+                      //   Closes: placing an order with a payment method the shop has switched off (a hand-made request ignoring the checkout page).
+                      && request.resource.data.get('payMethod', 'cod') in ['cod', 'upi']
+                      && (request.resource.data.get('payMethod', 'cod') == 'upi' ? pubFlag(sid, 'onlinePayOn') : pubFlag(sid, 'codOn'));
         // The delivery boy can only mark an order Delivered while it is 'Out for Delivery' AND the OTP he typed (otpTry)
         // equals the OTP stored in delivery_otps/{id} — a document he is not allowed to read. Wrong OTP = write refused.
         allow update: if can1(sid, 'canManageOrders')
@@ -278,6 +305,13 @@ service cloud.firestore {
                                   && get(/databases/$(database)/documents/stores/$(sid)/delivery_otps/$(id)).data.otp == request.resource.data.get('otpTry', ''))));
         allow delete: if ownerLive(sid);
       }
+    }
+
+    // ---------------- DEFAULT DENY ----------------
+    // Any path not matched above (typos, new collections, anything unplanned) is closed to every client.
+    // (Rules are OR-ed, so this never blocks the specific rules above — it only documents/guarantees the default.)
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
