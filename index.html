@@ -128,6 +128,22 @@
   <div id="toasts" class="fixed top-3 right-3 z-[100] space-y-2 max-w-[90vw]"></div>
   <div id="loader" class="hidden fixed inset-0 z-[90] bg-white/60 flex items-center justify-center"><div class="spinner"></div></div>
   <div id="printArea"></div>
-  <script type="module" src="./app.js?v=20"></script>
+  <script>
+/* fail-safe: no silent blank page + remove any old service worker / cache that could serve a stale app */
+(function () {
+  try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(function (rs) { rs.forEach(function (r) { r.unregister(); }); }); if (window.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { caches.delete(k); }); }); } catch (e) { }
+  var last = '', shown = false;
+  function card(msg) {
+    var a = document.getElementById('app'); if (shown || !a || a.children.length) return; shown = true;
+    a.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,sans-serif"><div style="max-width:440px;background:#fff;border-radius:16px;box-shadow:0 4px 20px rgba(0,0,0,.12);padding:26px;text-align:center"><div style="font-size:40px">⚠️</div><h1 style="font-size:18px;margin:8px 0 4px">The page could not start</h1><p style="font-size:13px;color:#64748b;margin:0 0 10px">পেজটি চালু হয়নি। নিচের বোতাম চাপুন।</p><pre id="__err" style="font-size:11px;text-align:left;background:#f1f5f9;border-radius:8px;padding:8px;white-space:pre-wrap;word-break:break-word;max-height:140px;overflow:auto"></pre><button onclick="location.reload()" style="margin:6px 4px;padding:9px 16px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-weight:700">↻ Reload</button><button id="__hard" style="margin:6px 4px;padding:9px 16px;border:0;border-radius:10px;background:#e2e8f0;font-weight:700">Clear cache &amp; reload</button></div></div>';
+    document.getElementById('__err').textContent = msg;
+    document.getElementById('__hard').onclick = function () { try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(function (rs) { rs.forEach(function (r) { r.unregister(); }); }); if (window.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { caches.delete(k); }); }); } catch (e) { } setTimeout(function () { location.replace(location.pathname + location.search + (location.search ? '&' : '?') + '_=' + Date.now() + location.hash); }, 300); };
+  }
+  window.addEventListener('error', function (e) { last = e.message || String(e); setTimeout(function () { card(last); }, 400); });
+  window.addEventListener('unhandledrejection', function (e) { last = (e.reason && e.reason.message) || String(e.reason); });
+  setTimeout(function () { card(last || 'The app script did not start (blocked, offline, or an old cached file).'); }, 12000);
+})();
+</script>
+<script type="module" src="./app.js?v=21"></script>
 </body>
 </html>

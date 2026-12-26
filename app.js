@@ -74,7 +74,11 @@ const BR = BTN + ' bg-red-50 text-red-600 hover:bg-red-100';
 const BGR = BTN + ' bg-emerald-600 text-white hover:bg-emerald-700';
 const LBL = 'block text-xs font-semibold text-slate-600 mb-1';
 const genSku = () => 'G' + Date.now().toString(36).toUpperCase().slice(-6) + Math.floor(Math.random() * 90 + 10);
-const base = () => location.origin + location.pathname;
+const base = () => {                                                // https://user.github.io/rak-book/  (sub-path safe, no query / hash, never double slashes)
+  let p = location.pathname.replace(/\/{2,}/g, '/').replace(/index\.html?$/i, '');
+  if (!p.endsWith('/') && !/\.[a-z0-9]+$/i.test(p)) p += '/';
+  return location.origin + p;
+};
 const wa = (phone, text) => 'https://wa.me/' + (String(phone || '').replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')) + '?text=' + encodeURIComponent(text);
 
 function toast(msg, type = 'ok') {
@@ -120,7 +124,7 @@ const LS = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); re
 const DEF_PS = { paper: '', header: '', footer: 'Thank You! Visit Again', autoPrint: true, bcMode: 'die', bcSize: '50x25', bcCw: 50, bcCh: 25, bcCols: 2, bcGapH: 2, bcGapV: 2, bcMT: 8, bcML: 8, bcA4Cols: 3, bcFields: { store: true, name: true, variant: true, code: true, mrp: true, price: true } };
 /* print settings live in ONE object (PS) but are stored in two independent keys: rak_print_invoice (invoice) and rak_print_barcode (barcode);
    the legacy key "printSettings" is still written so older code / devices keep working. Every save goes through LS.set → psSplitSave. */
-const PS_INV_KEYS = ['paper', 'autoPrint', 'header', 'footer', 'nameSize', 'nameAlign'];
+const PS_INV_KEYS = ['paper', 'autoPrint', 'header', 'footer', 'nameSize', 'nameAlign', 'tpl', 'bdr', 'w58'];
 function psSplitSave(v) { try { const inv = {}, bc = {}; Object.keys(v || {}).forEach(k => { (PS_INV_KEYS.includes(k) ? inv : bc)[k] = v[k]; }); localStorage.setItem('rak_print_invoice', JSON.stringify(inv)); localStorage.setItem('rak_print_barcode', JSON.stringify(bc)); let u = {}; try { u = JSON.parse(localStorage.getItem('rak_unified_config')) || {}; } catch (e) { } u.v = 1; u.ts = Date.now(); u.print = v; localStorage.setItem('rak_unified_config', JSON.stringify(u)); } catch (e) { } }
 let PS = { ...DEF_PS, ...LS.get('printSettings', {}), ...LS.get('rak_print_invoice', {}), ...LS.get('rak_print_barcode', {}), ...((LS.get('rak_unified_config', {}) || {}).print || {}) }; PS.bcFields = { ...DEF_PS.bcFields, ...(PS.bcFields || {}) };
 const VIEW = { item: true, qty: true, sno: true, img: true, mrp: true, pur: false, free: false, sell: true, disc: true, net: false, netpre: false, bar: false, total: true, profit: false, order: [], fixed: 0, ...LS.get('posView', {}) };   // POS "Display" tick marks
@@ -160,7 +164,7 @@ function checkBarcode(code, old, used, what = 'Barcode') {
 let SID = '';                                                      // active store id (set at login, or from the ?store= link)
 const scol = n => collection(db, 'stores', SID, n);                // store-scoped collection
 const sdoc = (n, id) => doc(db, 'stores', SID, n, id);             // store-scoped document
-const storeLink = (id = SID) => base() + '?store=' + encodeURIComponent(id);   // unique Customer Online Store link
+const storeLink = (id = SID) => base() + '?store=' + encodeURIComponent(String(id || '').trim());   // unique Customer Online Store link
 const slugify = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'store';
 const rndStr = n => { const c = 'abcdefghjkmnpqrstuvwxyz23456789', a = new Uint32Array(n); crypto.getRandomValues(a); return [...a].map(x => c[x % c.length]).join(''); };
 const genPw = () => { const c = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', a = new Uint32Array(10); crypto.getRandomValues(a); return [...a].map(x => c[x % c.length]).join(''); };
@@ -218,8 +222,15 @@ const S = {
 const A = window.A = {};
 window.val = id => { const e = document.getElementById(id); return e ? e.value : ''; };   // inline onclick handlers (invoice preview Print / Set as Default) call val()
 const params = new URLSearchParams(location.search);
-const storeParam = (params.get('store') || params.get('shop') || '').trim();      // ?store=STORE_ID  (or ?shop=slug)
-const view = params.get('view') || (storeParam ? 'shop' : 'admin');
+const hashRoute = (() => {                                          // also understands  #store=ID   #/store/ID   #/shop/ID   #shop=ID
+  try {
+    const h = String(location.hash || '').replace(/^#\/?/, '').trim(); if (!h) return {};
+    const m = h.match(/^(?:store|shop|s)\/([^\/?&#]+)/i), q = new URLSearchParams(h.includes('=') ? h.replace(/^[^?]*\?/, '') : '');
+    return { store: m ? decodeURIComponent(m[1]) : (q.get('store') || q.get('shop') || q.get('s') || ''), view: q.get('view') || '' };
+  } catch (e) { return {}; }
+})();
+const storeParam = (params.get('store') || params.get('shop') || params.get('s') || hashRoute.store || '').trim().replace(/\/+$/, ''); // ?store=ID  ?shop=ID/slug  ?s=ID  #store=ID
+const view = params.get('view') || hashRoute.view || (storeParam ? 'shop' : 'admin');
 if (view === 'shop' || view === 'receipt') SID = storeParam;
 let unsubs = [], dunsubs = [], subTimer, lastKey = '';            // unsubs = session listeners, dunsubs = store-data listeners
 
@@ -452,7 +463,7 @@ const title = (t, right = '') => `<div class="flex flex-wrap items-center justif
 const card = (inner, cls = '') => `<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 ${cls}">${inner}</div>`;
 const stat = (label, value, color = 'text-slate-800', sub = '') => `<div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4"><div class="text-xs text-slate-500 font-semibold">${label}</div><div class="text-xl md:text-2xl font-bold ${color} mt-1">${value}</div>${sub ? `<div class="text-xs text-slate-400 mt-1">${sub}</div>` : ''}</div>`;
 const linksCard = () => `${card(`<div class="font-semibold mb-2">🔗 Shareable Links</div><div class="grid md:grid-cols-2 gap-3 text-sm">
-  <div><div class="text-xs text-slate-500">Customer Online Store (your unique link)</div><div class="break-all text-indigo-700">${esc(storeLink())}</div><div class="flex gap-2 mt-2"><button class="${BG}" onclick="A.copy('shop')">Copy Link</button><a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Shop online at ' + S.settings.storeName + ': ' + storeLink())}">WhatsApp Share</a></div></div>
+  <div><div class="text-xs text-slate-500">Customer Online Store (your unique link)</div><a class="break-all text-indigo-700 underline" href="${esc(storeLink())}" target="_blank" rel="noopener">${esc(storeLink())}</a><div class="flex gap-2 mt-2"><a class="${BP}" href="${esc(storeLink())}" target="_blank" rel="noopener">↗ Open Store</a><button class="${BG}" onclick="A.copy('shop')">Copy Link</button><a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Shop online at ' + S.settings.storeName + ': ' + storeLink())}">WhatsApp Share</a></div></div>
   <div><div class="text-xs text-slate-500">Delivery Boy Portal</div><div class="break-all text-indigo-700">${esc(base())}?view=delivery</div><div class="flex gap-2 mt-2"><button class="${BG}" onclick="A.copy('delivery')">Copy Link</button><a class="${BGR}" target="_blank" href="https://wa.me/?text=${encodeURIComponent('Delivery portal login: ' + base() + '?view=delivery')}">WhatsApp Share</a></div></div></div>`, 'mb-4')}`;
 A.copy = k => copyText(k === 'shop' ? storeLink() : base() + '?view=' + k);
 
@@ -758,7 +769,7 @@ A.adjSave = id => run(async () => {
 
 /* ---------- printing helper ---------- */
 let pageStyle;
-const pageRule = f => { const p = normPaper(f); return p === '58' || p === '80' ? '@page{size:' + p + 'mm auto;margin:0}@media print{html,body{width:' + p + 'mm!important;min-width:0!important;margin:0!important;padding:0!important;overflow:visible!important}}' : p === 'a5' ? '@page{size:A5;margin:8mm}' : '@page{size:A4;margin:10mm}'; };
+const pageRule = f => { const p = normPaper(f); return p === '58' || p === '80' ? '@page{size:' + p + 'mm auto;margin:0}@media print{html,body{width:' + p + 'mm!important;max-width:' + p + 'mm!important;min-width:0!important;background:#fff!important;color:#000!important;-webkit-print-color-adjust:exact;print-color-adjust:exact;margin:0!important;padding:0!important;overflow:visible!important}}' : p === 'a5' ? '@page{size:A5;margin:8mm}' : '@page{size:A4;margin:10mm}'; };
 function printHTML(html, fmt, noPrint, pageCss) {
   const pa = $('#printArea'); pa.innerHTML = ''; pa.innerHTML = html;               // reset first: nothing of a previous receipt can remain
   if (!pageStyle) { pageStyle = document.createElement('style'); document.head.appendChild(pageStyle); }
@@ -1297,6 +1308,7 @@ const rdate = ts => { const d = new Date(ts); return `${pad(d.getDate())} ${['Ja
 const nameAl = () => { const a = String(PS.nameAlign || 'center').toLowerCase().trim(); return /^(left|start)$/.test(a) ? 'left' : /^(right|end)$/.test(a) ? 'right' : 'center'; };
 const prevOn = s => S.settings.prevDueOn !== false && s.prevDue !== undefined && s.prevDue !== null && s.prevDue !== '' && Number.isFinite(Number(s.prevDue));   // true for every bill that has a saved snapshot (even 0.00); old bills without one keep the old layout
 function thermalHTML(s, p) {
+  if (p === '58') return thermalTplHTML(s);                             // 58 mm uses the framed, template-based slip; 80 mm keeps the layout below
   const narrow = p === '58', C = narrow ? 26 : 42, st = S.settings, V = VIEW, T = billTot(s), out = [];   // 58 mm: 26 big characters per line (was 32 tiny ones) — the printable width of a POS-58 head is 48 mm
   const rs = n => 'Rs. ' + num(n).toFixed(2);                      // thermal slip: every amount shows exactly 2 decimals
   const add = (t, cls = '') => out.push(`<div${cls ? ` class="${cls}"` : ''}>${esc(t) || ' '}</div>`);
@@ -1383,7 +1395,7 @@ A.invPreview = (id, fmt, fresh) => {
   modal((fresh ? '✅ Bill Saved — ' : 'Invoice Preview — ') + esc(s.no), `${fresh ? `<div class="text-center mb-3"><div class="text-3xl font-bold text-indigo-700">${money(s.total)}</div>${num(s.change) > 0 ? `<div class="text-lg font-bold text-emerald-700">Return change to customer: ${money(s.change)}</div>` : ''}</div>` : ''}
   <div class="flex flex-wrap gap-2 mb-3 items-center"><select id="ip_f" class="border rounded-lg px-2 py-2 text-sm" onchange="A.invPreview('${id}',this.value,${fresh ? 1 : 0})">${paperOpts(f)}</select><button class="${BP}" onclick="A.printSale('${id}',val('ip_f'))">🖨 Print</button>${isDef ? '<span class="chip bg-emerald-100 text-emerald-700">✔ Default size</span>' : `<button class="${BG}" onclick="A.setDefaultPaper(val('ip_f'))">⭐ Set as Default</button>`}<button class="${BG}" onclick="A.closeModal()">${fresh ? 'New Bill' : 'Close'}</button>${gwBtnHTML(id)}${qrSwitchHTML()}</div>
   <div class="flex flex-wrap gap-2 mb-3 items-end"><div class="flex-1 min-w-[170px]"><label class="${LBL}">WhatsApp number</label><input id="ip_ph" type="tel" class="${IN}" placeholder="10-digit mobile number" value="${esc(keepPh ?? s.customerPhone ?? '')}"></div><button class="${BGR}" onclick="A.invWa('${id}')">💬 Send on WhatsApp</button></div>
-  <div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[58vh]"><div id="ipPrevBox" class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div>`, true);
+  <div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[58vh]">${thermalNote(f)}<div id="ipPrevBox" class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div>`, true);
 };
 const rbRows = q => {
   q = String(q || '').toLowerCase().trim();
@@ -1462,7 +1474,7 @@ const demoSale = () => ({ no: 'INV-TEST-001', ts: Date.now(), customerName: 'Tes
 A.psTest = doPrint => {
   A.psSave(true); const s = demoSale(), f = paperSize();
   if (doPrint) printHTML(invoiceHTML(s, f), f);
-  else modal('Invoice Preview (sample)', `<div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[70vh]"><div id="psPrevBox" class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div><div class="flex flex-wrap justify-end items-center gap-2 mt-3">${qrSwitchHTML()}<button class="${BP}" onclick="A.psTest(1)">🖨 Test Print</button><button class="${BG}" onclick="A.closeModal()">Close</button></div>`, true);
+  else modal('Invoice Preview (sample)', `<div class="bg-slate-100 p-3 rounded-lg overflow-auto max-h-[70vh]">${thermalNote(f)}<div id="psPrevBox" class="bg-white mx-auto shadow" style="width:fit-content;padding:8px">${invoiceHTML(s, f)}</div></div><div class="flex flex-wrap justify-end items-center gap-2 mt-3">${qrSwitchHTML()}<button class="${BP}" onclick="A.psTest(1)">🖨 Test Print</button><button class="${BG}" onclick="A.closeModal()">Close</button></div>`, true);
 };
 
 /* ===================== 12. ONLINE ORDERS ===================== */
@@ -1962,24 +1974,64 @@ A.dFailSave = id => run(async () => { await updateDoc(sdoc('online_orders', id),
 const SH = { items: [], st: { storeName: 'Online Store', deliveryCharge: 50, freeDelivery: 0, pickup: true, whatsapp: '' }, cat: '', q: '', sel: {}, img: {}, cart: [], blocked: null, subs: [] };
 try { SH.cart = JSON.parse(localStorage.getItem('shopCart_' + SID) || '[]'); } catch (e) { }
 const saveCart = () => { try { localStorage.setItem('shopCart_' + SID, JSON.stringify(SH.cart)); } catch (e) { } };
-function shopOff(t, m) { SH.blocked = { t, m }; SH.subs.forEach(f => f()); SH.subs = []; renderShop(); }
+/* ---------- debug strip: open any page with ?debug=1 (or press Ctrl+Alt+D, or run rakDebug(true) in the console) ---------- */
+const DBG = { err: '', steps: [] };
+const dbgOn = () => { try { if (params.get('debug') === '0') return false; return params.get('debug') === '1' || localStorage.getItem('rak_debug') === '1'; } catch (e) { return params.get('debug') === '1'; } };
+function dbgPaint() {
+  let el = document.getElementById('dbgStrip');
+  if (!dbgOn()) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'dbgStrip'; el.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#111827;color:#e5e7eb;font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;padding:6px 10px;white-space:pre-wrap;word-break:break-all;max-height:34vh;overflow:auto'; document.body.appendChild(el); }
+  el.textContent = ['page url   : ' + location.href, 'store link : ' + storeLink(), 'view       : ' + view + '     store id: ' + (SID || '(none)'), 'state      : ' + (SH.blocked ? 'BLOCKED — ' + SH.blocked.t : (SH.state || '-')), 'last error : ' + (DBG.err || 'none'), 'steps      : ' + DBG.steps.join('  ›  ')].join('\n');
+}
+function dbg(step, e) { DBG.steps.push(step); if (DBG.steps.length > 10) DBG.steps.shift(); if (e) DBG.err = step + ' → ' + (e.code ? '[' + e.code + '] ' : '') + (e.message || e); dbgPaint(); }
+window.rakDebug = on => { try { localStorage.setItem('rak_debug', on === false ? '0' : '1'); } catch (x) { } dbgPaint(); return 'debug strip ' + (on === false ? 'off' : 'on'); };
+document.addEventListener('keydown', e => { if (e.ctrlKey && e.altKey && /^d$/i.test(e.key)) { let on = false; try { on = localStorage.getItem('rak_debug') !== '1'; } catch (x) { } window.rakDebug(on); } });
+
+/* ---------- storefront entry ---------- */
+function shopOff(t, m, o = {}) { SH.blocked = { t, m, retry: o.retry !== false }; SH.state = 'blocked'; clearTimeout(SH.slowT); SH.subs.forEach(f => f()); SH.subs = []; dbg('blocked: ' + t); renderShop(); }
+function shopLoading(msg) {
+  SH.state = 'loading';
+  $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="text-center"><div class="spinner mx-auto"></div><div class="mt-4 text-sm text-slate-600">${esc(msg || 'Loading store… / দোকান লোড হচ্ছে…')}</div><div id="shSlow" class="hidden mt-4 text-xs text-slate-500">Taking longer than usual… <button class="${BG}" onclick="A.shRetry()">↻ Retry</button></div></div></div>`;
+  clearTimeout(SH.slowT); SH.slowT = setTimeout(() => { const e = document.getElementById('shSlow'); if (e) { e.classList.remove('hidden'); dbg('slow: no answer from Firestore after 8 s'); } }, 8000);
+  dbgPaint();
+}
+const shErrInfo = e => e && e.code === 'permission-denied'
+  ? ['Store link cannot be opened', 'This shop\'s public data is not readable (permission-denied). Shop owner: publish the latest firestore.rules and make sure the Online Store feature is on in your plan. / দোকানের মালিক হলে firestore.rules পাবলিশ করুন।']
+  : e && (e.code === 'unavailable' || /network|offline|failed to fetch/i.test(String(e.message || ''))) ? ['Connection problem', 'Could not reach the server. Check your internet and press Retry. / ইন্টারনেট দেখে Retry চাপুন।']
+  : ['Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.'];
+async function shResolveStore(raw) {                                  // slug / typing fallback: same id in other letter-case, then a "slug" field in the public directory
+  const cands = [...new Set([raw, raw.toLowerCase(), raw.replace(/\s+/g, '-').toLowerCase()])].filter(x => x && x !== SID);
+  for (const c of cands) { try { const d = await getDoc(doc(db, 'store_directory', c)); if (d.exists()) return c; } catch (e) { dbg('slug lookup', e); } }
+  try { const q = await getDocs(query(collection(db, 'store_directory'), where('slug', '==', raw.toLowerCase()))); if (!q.empty) return q.docs[0].id; } catch (e) { dbg('slug query', e); }
+  return '';
+}
+A.shRetry = () => { SH.blocked = null; SH.state = 'loading'; DBG.err = ''; SH.subs.forEach(f => f()); SH.subs = []; if (SH.dirUnsub) { try { SH.dirUnsub(); } catch (e) { } SH.dirUnsub = null; } startShop(); };
 function startShop() {
-  if (!SID) return shopOff('Invalid store link', 'Please ask the shop for their correct online store link.');
-  renderShop();
+  dbg('start ' + storeLink());
+  if (!SID) return shopOff('Invalid store link', 'Please ask the shop for their correct online store link. / দোকানের সঠিক লিংক চেয়ে নিন।', { retry: false });
+  shopLoading();
+  if (SH.dirUnsub) { try { SH.dirUnsub(); } catch (e) { } }
   // public directory entry decides whether this store is open (active + not expired)
-  onSnapshot(doc(db, 'store_directory', SID), d => {
-    if (!d.exists()) return shopOff('Store not found', 'This store link is not valid.');
+  SH.dirUnsub = onSnapshot(doc(db, 'store_directory', SID), async d => {
+    clearTimeout(SH.slowT);
+    if (!d.exists()) {
+      const alt = SH.triedAlt ? '' : await shResolveStore(SID); SH.triedAlt = true;
+      if (alt && alt !== SID) { dbg('resolved "' + SID + '" → ' + alt); SID = alt; return A.shRetry(); }
+      dbg('store_directory/' + SID + ' does not exist');
+      return shopOff('Store not found', 'This store link is not valid. Please ask the shop for the correct link. / এই লিংকটি সঠিক নয়।');
+    }
     const x = d.data(); SH.st.storeName = x.storeName || SH.st.storeName; document.title = SH.st.storeName;
     SH.wa = x.whatsapp !== false; SH.retPlan = x.returns !== false;
-    if (x.online === false) return shopOff('Online store not available', 'This shop has not enabled its online store.');
+    if (x.online === false) return shopOff('Online store not available', 'This shop has not enabled its online store.', { retry: false });
     if (x.status !== 'active' || num(x.expiryMs) < Date.now()) return shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.');
+    SH.state = 'ok'; dbg('directory ok (' + (x.status || '?') + ')');
     if (SH.blocked || !SH.subs.length) { SH.blocked = null; startShopData(); renderShop(); }
-  }, () => shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.'));
+  }, e => { clearTimeout(SH.slowT); dbg('store_directory', e); const [tt, mm] = shErrInfo(e); shopOff(tt, mm); });
 }
 function startShopData() {
   SH.subs.forEach(f => f()); SH.subs = [];
-  SH.subs.push(onSnapshot(scol('store_items'), s => { SH.items = s.docs.map(d => ({ id: d.id, ...d.data() })); shopRefresh(); if (params.get('p') && !SH.pOpen && SH.items.length) { SH.pOpen = 1; if (SH.items.some(x => x.id === params.get('p'))) A.shZoom(params.get('p')); else toast('This product is currently unavailable', 'info'); } }, e => e.code === 'permission-denied' ? shopOff('Store Temporarily Unavailable', 'This store is not taking orders right now. Please try again later.') : toast('Could not load catalog: ' + e.message, 'err')));
-  SH.subs.push(onSnapshot(sdoc('store_public', 'settings'), d => { if (d.exists()) { SH.st = { ...SH.st, ...d.data() }; document.title = SH.st.storeName; } renderShop(); }, () => { }));
+  SH.subs.push(onSnapshot(scol('store_items'), s => { SH.items = s.docs.map(d => ({ id: d.id, ...d.data() })); dbg('catalog: ' + SH.items.length + ' items'); shopRefresh(); if (params.get('p') && !SH.pOpen && SH.items.length) { SH.pOpen = 1; if (SH.items.some(x => x.id === params.get('p'))) A.shZoom(params.get('p')); else toast('This product is currently unavailable', 'info'); } }, e => { dbg('store_items', e); if (e.code === 'permission-denied') { const [tt, mm] = shErrInfo(e); shopOff(tt, mm); } else toast('Could not load catalog: ' + e.message, 'err'); }));
+  SH.subs.push(onSnapshot(sdoc('store_public', 'settings'), d => { if (d.exists()) { SH.st = { ...SH.st, ...d.data() }; document.title = SH.st.storeName; } renderShop(); }, e => dbg('store_public', e)));
 }
 const shStock = (it, s) => num(it?.sizeStock?.[s]);
 const shKeys = it => keysOf(it).filter(k => shStock(it, k) > 0);
@@ -2005,13 +2057,13 @@ function shopGrid() {
 }
 function renderShop() {
   const st = SH.st;
-  if (SH.blocked) { $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="bg-white rounded-2xl shadow p-8 max-w-md text-center"><div class="text-5xl">🏬</div><h1 class="text-xl font-bold mt-3">${esc(SH.blocked.t)}</h1><p class="text-sm text-slate-500 mt-2">${esc(SH.blocked.m)}</p></div></div>`; return; }
+  if (SH.blocked) { const bl = SH.blocked; $('#app').innerHTML = `<div class="min-h-screen flex items-center justify-center p-6"><div class="bg-white rounded-2xl shadow p-8 max-w-md text-center"><div class="text-5xl">🏬</div><h1 class="text-xl font-bold mt-3">${esc(bl.t)}</h1><p class="text-sm text-slate-500 mt-2">${esc(bl.m)}</p>${SID ? `<p class="text-[11px] text-slate-400 mt-3 break-all">Store ID: ${esc(SID)}</p>` : ''}${bl.retry ? `<button class="${BP} mt-4" onclick="A.shRetry()">↻ Retry</button>` : ''}</div></div>`; dbgPaint(); return; }
   $('#app').innerHTML = `<div class="min-h-screen pb-16"><header class="bg-white shadow-sm sticky top-0 z-30"><div class="max-w-6xl mx-auto px-3 pt-3 pb-2 flex items-center gap-2"><div class="min-w-0 flex-1"><div class="font-bold text-lg truncate">${esc(st.storeName)}</div><div class="text-xs text-slate-500 truncate">${esc(st.tagline || '')}</div></div>
   <div class="flex items-center gap-1.5 shrink-0"><button class="${BG} whitespace-nowrap" onclick="A.shMy()">📦 My Orders</button>${waOn('otp') && S.waPub?.tokenSupport === true ? `<button class="${BG} whitespace-nowrap" onclick="A.shTrack()">🔎 Find</button>` : ''}${st.returnsOn && SH.retPlan !== false ? `<button class="${BG} whitespace-nowrap" onclick="A.shRetForm()">↩ Return</button>` : ''}<button class="${BP} relative whitespace-nowrap" onclick="A.shCart()">🛒 <span id="shCnt" class="font-bold">${SH.cart.reduce((a, l) => a + l.qty, 0)}</span></button></div></div>
   <div class="max-w-6xl mx-auto px-3 pb-2"><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-lg pointer-events-none">🔍</span><input type="search" class="${IN} w-full !pl-10 !py-3 !text-base !rounded-xl" style="font-size:16px" placeholder="Search products by name, brand or colour…" value="${esc(SH.q)}" oninput="A.shQ(this.value)" autocomplete="off"></div></div>
   <div id="shCats" class="max-w-6xl mx-auto px-3 pb-2 flex gap-2 overflow-x-auto">${shopCats()}</div></header>${shBanHTML()}
   <main class="max-w-6xl mx-auto p-3"><div id="shGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">${shopGrid()}</div></main>
-  <footer class="text-center text-xs text-slate-500 py-6">${esc(st.address || '')}<br>${st.phone ? 'Call: ' + esc(st.phone) : ''}</footer></div>`; shBanStart();
+  <footer class="text-center text-xs text-slate-500 py-6">${esc(st.address || '')}<br>${st.phone ? 'Call: ' + esc(st.phone) : ''}</footer></div>`; shBanStart(); dbgPaint();
 }
 A.shCat = c => { SH.cat = c; shopRefresh(); }; A.shQ = v => { SH.q = v; const g = $('#shGrid'); if (g) g.innerHTML = shopGrid(); };
 A.shSize = (id, s) => { SH.sel[id] = s; $('#shGrid').innerHTML = shopGrid(); };
@@ -2201,7 +2253,7 @@ function admRows(l) {
     const st = subState(s);
     return `<tr><td><b>${esc(s.storeName)}</b><div class="text-xs text-slate-500">${esc(s.storeId)}</div></td><td>${esc(s.ownerName)}</td><td class="break-all">${esc(s.ownerEmail)}</td><td>${esc(s.phoneNumber)}</td>
     <td class="font-mono text-xs">${esc(s.licenseId)}<div class="${s.activated ? 'text-emerald-600' : 'text-slate-400'}">${s.activated ? '✔ activated' : 'not activated yet'}</div></td>
-    <td><div class="text-xs break-all max-w-[190px] text-indigo-700">${esc(storeLink(s.id))}</div><button class="${BG} !py-0.5 mt-1" data-v="${esc(storeLink(s.id))}" onclick="A.cpv(this.dataset.v)">Copy</button></td>
+    <td><a class="text-xs break-all max-w-[190px] text-indigo-700 underline block" href="${esc(storeLink(s.id))}" target="_blank" rel="noopener">${esc(storeLink(s.id))}</a><button class="${BG} !py-0.5 mt-1" data-v="${esc(storeLink(s.id))}" onclick="A.cpv(this.dataset.v)">Copy</button></td>
     <td>${esc(s.planName)}${num(s.amount) ? `<div class="text-xs text-slate-400">${money(s.amount)} • ${esc(s.paymentStatus || '')}</div>` : ''}</td><td class="whitespace-nowrap">${esc(s.expiryDate)}${st === 'active' ? `<div class="text-xs ${daysLeft(s) <= 7 ? 'text-amber-600' : 'text-slate-400'}">${daysLeft(s)} day(s) left</div>` : ''}</td><td>${stateChipS(s)}</td>
     <td class="whitespace-nowrap"><button class="${BP}" onclick="A.admRenew('${s.id}')">Renew</button> <button class="${BG}" onclick="A.admEdit('${s.id}')">Edit</button> <button class="${BG}" onclick="A.admInfo('${s.id}')">Share</button> <button class="${BG}" onclick="A.admReceipt('${s.id}')">🧾 Receipt</button> <button class="${st === 'blocked' ? BGR : BR}" onclick="A.admBlock('${s.id}')">${st === 'blocked' ? 'Unblock' : 'Block'}</button></td></tr>`;
   }).join('') || '<tr><td colspan="10" class="text-center text-slate-400 py-8">No customers found</td></tr>';
@@ -3714,11 +3766,6 @@ A.shMy = async () => {
     `<div class="border rounded-lg p-3 text-sm"><div class="flex justify-between items-center"><b>${esc(o.no)}</b><span class="chip ${stColor(o.status)}">${esc(o.status)}</span></div><div class="text-xs text-slate-500">${fdt(o.ts)} • ${money(o.total)} • ${o.type === 'pickup' ? 'Store pickup' : 'Home delivery'}</div><div class="mt-2 divide-y border-t">${(o.lines || []).map(x => shMyLine(x)).join('')}</div>${o.status === 'Out for Delivery' ? shBoyCard(o) : ''}${o.status === 'Out for Delivery' ? (o._otp ? `<div class="mt-2 rounded-lg bg-indigo-50 border border-indigo-200 p-2 text-center"><div class="text-[11px] text-slate-600">🔐 Your delivery OTP — tell it to the delivery person only when you receive the parcel</div><div class="text-3xl font-extrabold tracking-[.3em] text-indigo-700">${esc(o._otp)}</div></div>` : `<div class="text-xs mt-1 text-slate-500">🔐 Your delivery OTP was sent on WhatsApp. Verify your mobile (Track my order) to see it here.</div>`) : ''}${o.deliveryNote ? `<div class="text-xs mt-1 text-slate-600">📝 ${esc(o.deliveryNote)}</div>` : ''}${o.status === 'Delivered' && retOk(o) ? `<button class="${BG} mt-2 !py-1" data-n="${esc(o.no)}" data-p="${esc(o.buyerPhone || '')}" onclick="A.shRetForm(this.dataset.n,this.dataset.p)">↩ Request return</button>` : ''}</div>`).join('') + (SH.st.whatsapp ? `<a class="${BGR} inline-block mt-2" target="_blank" href="https://wa.me/${esc(SH.st.whatsapp)}">💬 Message the shop</a>` : '') + `<button class="${BG} mt-2 ml-2" onclick="A.shMy()">⟳ Refresh</button>`;
 };
 
-/* ===================== 23. BOOT (last, so every const above is initialised before it runs) ===================== */
-/* public (non-secret) config: relay URL + automation switches, payment / support details */
-onSnapshot(doc(db, 'public_config', 'whatsapp'), d => { S.waPub = d.exists() ? d.data() : {}; if (!S.user && $('#lgForm') && S.loginMode !== 'p' && !val('lgId') && !val('lgPw')) renderLogin(); }, () => { });
-onSnapshot(doc(db, 'public_config', 'system'), d => { if (!d.exists()) return; const x = d.data(); Object.assign(PAYMENT, { supportPhone: x.supportPhone || '', supportWhatsapp: x.supportWhatsapp || '', upiId: x.upiId || '', qrImage: x.qrImage || '', bankInfo: x.bankInfo || '' }); if (num(x.remindDays) > 0) REMIND_DAYS = num(x.remindDays); }, () => { });
-if (view === 'shop') startShop(); else if (view === 'receipt') startReceipt(); else { onAuthStateChanged(auth, handleUser); }
 
 
 /* ===== Update: top bar, cash breakdown, label drag, Excel, invoice name ===== */
@@ -4693,6 +4740,9 @@ function psCollect(part = 'all') {
     if (psHas('ps_auto')) PS.autoPrint = chk('ps_auto');
     if (psHas('ps_head')) PS.header = val('ps_head').trim();
     if (psHas('ps_foot')) PS.footer = val('ps_foot').trim();
+    if (psHas('ps_tpl')) PS.tpl = val('ps_tpl');
+    if (psHas('ps_bdr')) PS.bdr = val('ps_bdr');
+    if (psHas('ps_w58')) PS.w58 = val('ps_w58');
   }
   if (part !== 'inv') {
     if (psHas('ps_bmode')) PS.bcMode = val('ps_bmode');
@@ -4723,6 +4773,12 @@ printSettingsHTML = () => {
     <div><label class="${LBL}">Invoice Header Note (under store name — leave blank for none)</label><input id="ps_head" class="${IN}" value="${esc(B.header)}" placeholder="e.g. Quality clothes at fair price"></div>
     <div><label class="${LBL}">Invoice Footer Note (thank-you line, printed last)</label><input id="ps_foot" class="${IN}" value="${esc(B.footer)}" placeholder="Thank You! Visit Again"></div>
     <div class="md:col-span-2"><label class="${LBL}">Exchange Policy / Footer text (printed at the bottom — same field as in Store Settings)</label><textarea id="ps_policy" rows="2" class="${IN}" oninput="A.psPolicySync(this.value)">${esc(st.footer || '')}</textarea></div>
+    <div class="md:col-span-2 rounded-lg border bg-slate-50 p-2"><div class="text-xs font-semibold mb-2">🧾 58 mm thermal slip — template, frame &amp; live preview</div>
+      <div class="grid sm:grid-cols-3 gap-2"><div><label class="${LBL}">Template</label><select id="ps_tpl" class="${IN}" onchange="A.tplPrev()">${TPL_LIST.map(([k, n]) => `<option value="${k}" ${tplOpts().tpl === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <div><label class="${LBL}">Border style</label><select id="ps_bdr" class="${IN}" onchange="A.tplPrev()">${BDR_LIST.map(([k, n]) => `<option value="${k}" ${tplOpts().bdr === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <div><label class="${LBL}">Print width</label><select id="ps_w58" class="${IN}" onchange="A.tplPrev()">${W58_LIST.map(([k, n]) => `<option value="${k}" ${tplOpts().w === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+      <div class="text-xs rounded bg-amber-50 border border-amber-200 text-amber-800 px-2 py-1.5 mt-2">🖨 In the browser Print window set <b>Margins: None</b> and <b>Scale: 100%</b> (or Default). If the right border is cut, choose a narrower “Print width”. Applies to 58 mm paper; 80 mm keeps its own layout.</div>
+      <div class="mt-2 overflow-auto flex justify-center bg-slate-200 rounded p-2"><div id="tplPrev" class="shadow" style="width:58mm">${thermalTplHTML(demoSale(), tplOpts())}</div></div></div>
     <div class="md:col-span-2 flex flex-wrap gap-3 text-sm items-center"><label>ইনভয়েসে স্টোর নামের সাইজ % <input type="number" min="60" max="250" step="10" class="border rounded w-20" value="${num(PS.nameSize) || 100}" onchange="A.nameStyle('nameSize',this.value)"></label>
       <label>জায়গা <select class="border rounded" onchange="A.nameStyle('nameAlign',this.value)">${['left', 'center', 'right'].map(v => `<option ${(PS.nameAlign || 'center') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
     <div class="md:col-span-2">${qrSwitchHTML()} <span class="text-xs text-slate-500 ml-1">controls the UPI QR block on the invoice preview and the printout</span></div></div>
@@ -5242,3 +5298,159 @@ const CAT_THEMES = [
 ];
 const ALL_THEME = { off: 'bg-indigo-50 text-indigo-700 border-indigo-300', on: 'bg-indigo-600 text-white border-indigo-600', card: 'from-indigo-50 to-white border-indigo-100' };
 const catTheme = c => { if (!c) return ALL_THEME; let h = 0; for (const ch of String(c)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return CAT_THEMES[h % CAT_THEMES.length]; };
+
+
+/* =====================================================================
+   UPDATE 17 — 58 mm thermal slip: edge-to-edge frame, big high-contrast text, 5 selectable templates
+   (80 mm keeps its monospace layout, A4 / A5 are untouched)
+   Sizes follow the rule "never below 12 px": body 12 • items 12.5–13 • shop name 16–18 • FINAL PRICE 15.5 • QR 30–34 mm
+   ===================================================================== */
+const TPL_LIST = [['classic', 'Classic Framed Thermal (Default)'], ['bold', 'Modern Bold Boxed'], ['minimal', 'Minimalist Boutique Frame'], ['gst', 'GST Tax Invoice Pro'], ['express', 'Express Quick-Slip (Paper-Saving)']];
+const BDR_LIST = [['solid', 'Solid Frame'], ['double', 'Double Frame'], ['dashed', 'Dashed Frame'], ['none', 'No Border']];
+const W58_LIST = [['full', 'Full 58 mm (edge to edge)'], ['54', '54 mm (safe margin)'], ['48', '48 mm (printer-head width)']];
+const tplOpts = () => ({
+  tpl: TPL_LIST.some(x => x[0] === PS.tpl) ? PS.tpl : 'classic',
+  bdr: BDR_LIST.some(x => x[0] === PS.bdr) ? PS.bdr : 'solid',
+  w: W58_LIST.some(x => x[0] === PS.w58) ? PS.w58 : 'full'
+});
+
+function thermalTplHTML(s, o) {
+  o = Object.assign({}, tplOpts(), o || {});
+  const tpl = TPL_LIST.some(x => x[0] === o.tpl) ? o.tpl : 'classic', bdr = BDR_LIST.some(x => x[0] === o.bdr) ? o.bdr : 'solid', wd = W58_LIST.some(x => x[0] === o.w) ? o.w : 'full';
+  const st = S.settings, V = VIEW, T = billTot(s), express = tpl === 'express', gst = tpl === 'gst';
+  const rs = n => 'Rs. ' + num(n).toFixed(2), n2 = v => num(v).toFixed(2), net = l => Math.max(0, num(l.price) * l.qty - num(l.disc));
+  const row = (a, b, cls) => `<div class="rf-row${cls ? ' ' + cls : ''}"><span class="l">${esc(a)}</span><span class="r">${esc(b)}</span></div>`;
+  const txt = (t, cls) => `<div class="${cls || 'rf-c'}">${esc(t)}</div>`;
+  const pay = s.payments || {}, chg = num(s.change), paid = num(pay.cash) + num(pay.upi) + num(pay.card), due = num(pay.due);
+  const pdOn = prevOn(s), pd = pdOn ? r2(num(s.prevDue)) : 0, netDue = r2(pd + due);
+  const nmPx = Math.min(18, Math.max(16, Math.round(17 * (num(PS.nameSize) || 100)) / 100));            // shop name: 16–18 px
+
+  /* 1) shop block — in its own section, nothing below can overwrite it */
+  const hl = [...hdrLines(), st.address, st.phone && 'Ph: ' + st.phone, st.gstin && 'GSTIN: ' + st.gstin].filter(x => x && !/thank\s*you/i.test(x));
+  const head = `<div class="rf-sec rf-head">${gst ? '<div class="rf-title">TAX INVOICE</div>' : ''}${invName() ? `<div class="rf-name" style="font-size:${nmPx}px;text-align:${nameAl()}">${esc(invName())}</div>` : ''}${express ? (hl.length ? txt(hl.join(' • ')) : '') : hl.map(x => txt(x)).join('')}</div>`;
+
+  /* 2) bill / customer */
+  const cust = (s.customerName || 'Walk-in') + (s.customerPhone ? ' (' + s.customerPhone + ')' : '');
+  const meta = `<div class="rf-sec">${express ? txt('Bill No: ' + s.no + ' • ' + rdate(s.ts), 'rf-t rf-b') : txt('Bill No: ' + s.no, 'rf-t rf-b') + txt('Date: ' + rdate(s.ts), 'rf-t')}${txt('Customer: ' + cust, 'rf-t')}${s.customerPin ? txt('PIN: ' + s.customerPin, 'rf-t') : ''}</div>`;
+
+  /* 3) items: name on its own line(s), then  qty x rate ...... amount */
+  const items = s.lines.map((l, i) => {
+    const nm = `${i + 1}. ${l.name} (${lineLbl(l, itemOf(l))})`;
+    const extra = [V.mrp && num(l.mrp) ? 'MRP ' + n2(l.mrp) : '', V.disc && num(l.disc) ? 'Disc ' + n2(l.disc) : '', num(l.free) ? '+' + l.free + ' free' : ''].filter(Boolean).join(' | ');
+    const gx = gst ? [l.hsn ? 'HSN ' + l.hsn : '', num(l.gst) ? 'GST ' + num(l.gst) + '%' : ''].filter(Boolean).join(' | ') : '';
+    return `<div class="rf-item"><div class="nm">${esc(nm)}</div>${row(l.qty + ' x ' + n2(l.price), n2(net(l)), 'rf-ia')}${extra ? `<div class="ex">${esc(extra)}</div>` : ''}${gx ? `<div class="ex">${esc(gx)}</div>` : ''}</div>`;
+  }).join('');
+  const itemsSec = `<div class="rf-sec"><div class="rf-row rf-b rf-ih"><span class="l">Item / Qty x Rate</span><span class="r">Amount</span></div>${items}</div>`;
+
+  /* 4) totals */
+  const tot = [row('Total Quantity', `${T.qty} pcs${T.free ? ' + ' + T.free + ' free' : ''}`), row('Total MRP', rs(T.mrp))];
+  if (num(s.billDisc)) tot.push(row('Invoice Discount', '- ' + rs(s.billDisc)));
+  if (num(s.exchAdj)) tot.push(row('Exchange / Return adj.', '- ' + rs(s.exchAdj)));
+  if (num(s.delivery)) tot.push(row('Delivery', rs(s.delivery)));
+  (s.charges || []).forEach(x => tot.push(row(x.name, rs(x.amt))));
+  tot.push(row('Total Discount', rs(T.saved), 'rf-b'));
+  const totSec = `<div class="rf-sec">${tot.join('')}</div>`;
+  const finalSec = `<div class="rf-sec rf-finalbox"><div class="rf-row rf-final"><span class="l">FINAL PRICE</span><span class="r">${esc(rs(s.total))}</span></div></div>`;
+  let taxSec = '';
+  if (num(s.tax)) taxSec = `<div class="rf-sec">${gst ? row('Taxable Value', rs(r2(num(s.total) - num(s.tax)))) : ''}${row('GST included', rs(s.tax))}${gstSplit(s).map(([a, b]) => row((gst ? '' : '  ') + a, rs(b))).join('')}</div>`;
+
+  /* 5) payment / change / due (previous-due snapshot block when the bill has one) */
+  const pays = (num(pay.cash) ? row('Cash', rs(pay.cash)) : '') + (num(pay.upi) ? row('PhonePe / UPI', rs(pay.upi)) : '') + (num(pay.card) ? row('Card', rs(pay.card)) : '') + (chg > 0 ? row('Amount Received', rs(paid + chg)) + row('Change Returned', rs(chg)) : '');
+  const dueBlock = pdOn
+    ? row('Previous Due', rs(pd), pd > 0 ? 'rf-b' : '') + row('Current Bill', rs(s.total)) + row('Total Payable', rs(r2(pd + num(s.total))), 'rf-b') + row('Paid Amount', rs(paid), 'rf-b') + row('Net Due', rs(netDue), 'rf-b rf-net')
+    : row('Total Paid', rs(paid), 'rf-b') + row('Due / Balance', rs(due), due > 0 ? 'rf-b' : '');
+  const paySec = `<div class="rf-sec">${pays}${dueBlock}</div>`;
+  const saveSec = T.saved > 0 ? `<div class="rf-sec rf-save">YOU SAVED ${esc(rs(T.saved))}</div>` : '';
+  const bk = bankLines(), bankSec = bk.length ? `<div class="rf-sec">${txt('BANK DETAILS', 'rf-c rf-b')}${bk.map(x => txt(x, 'rf-t')).join('')}</div>` : '';
+
+  /* 6) exchange policy • UPI QR (30–34 mm, whole printer dots) • thank-you */
+  const fl = footLines(), q = billQR(s, { quick: true });
+  let foot = '<div class="rf-sec rf-foot">' + fl.filter(x => !x.tail).map(x => txt(x.text)).join('');
+  if (q) {
+    const cap = (String(st.upiId || '').trim() || qrUploaded()) ? (netDue > 0 ? 'Scan to pay Rs. ' + netDue.toFixed(2) + ' (UPI)' : 'UPI / Quick Pay QR') : q.label;
+    const qmm = q.n ? +(Math.max(5, Math.min(10, Math.floor(34 / ((q.n + 4) * 0.125)))) * (q.n + 4) * 0.125).toFixed(2) : 32;
+    foot += `<div class="rf-qr"><div class="qr" style="width:${qmm}mm;margin:1.5mm auto;padding:3px;border:1px solid #000;background:#fff;box-sizing:content-box;image-rendering:pixelated">${q.png || q.svg}</div><div class="rf-c rf-b">${esc(cap)}</div></div>`;
+  }
+  foot += fl.filter(x => x.tail).map(x => txt(x.text, 'rf-c rf-b')).join('') + '</div>';
+
+  const body = [head, meta, itemsSec, totSec, finalSec, taxSec, paySec, saveSec, bankSec, foot].join('');
+  return `<div class="rcpt-sheet t58-sheet"><div class="t58 tpl-${tpl}"><div class="receipt-frame bdr-${bdr}" style="width:${wd === 'full' ? '100%' : wd + 'mm'};margin:0 auto">${body}</div></div><div class="rcpt-feed"></div></div>`;
+}
+A.tplPrev = () => { const el = document.getElementById('tplPrev'); if (el) el.innerHTML = thermalTplHTML(demoSale(), { tpl: val('ps_tpl'), bdr: val('ps_bdr'), w: val('ps_w58') }); };
+
+{
+  const st = document.createElement('style');
+  st.textContent = `
+  .t58-sheet{display:block;background:#fff}
+  @media screen{.t58-sheet{width:58mm}}
+  .t58{display:block;width:100%;background:#fff;color:#000;font-family:Arial,Helvetica,"Noto Sans Bengali","Noto Sans",sans-serif;font-weight:600;font-size:12px;line-height:1.3;font-variant-numeric:tabular-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .t58 *{box-sizing:border-box;color:#000}
+  .receipt-frame{box-sizing:border-box;width:100%;margin:0;border:1.5px solid #000;padding:1mm 1.5mm;border-collapse:collapse;background:#fff;overflow:visible}
+  .receipt-frame.bdr-solid{border:1.5px solid #000}
+  .receipt-frame.bdr-double{border:4px double #000}
+  .receipt-frame.bdr-dashed{border:1.5px dashed #000}
+  .receipt-frame.bdr-none{border:0}
+  .rf-sec{margin:0 -1.5mm;padding:.8mm 1.5mm;border-top:1px solid #000;overflow:visible}      /* dividers run into the frame */
+  .rf-sec:first-child{border-top:0}
+  .bdr-none .rf-sec{border-top-style:dashed}
+  .rf-name{font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+  .rf-c{text-align:center;font-size:12px;font-weight:600;overflow-wrap:anywhere}
+  .rf-t{text-align:left;font-size:12px;font-weight:600;overflow-wrap:anywhere}
+  .rf-b{font-weight:800}
+  .rf-row{display:flex;justify-content:space-between;align-items:baseline;gap:4px;font-size:12px;font-weight:600}
+  .rf-row .l{min-width:0;overflow-wrap:anywhere}
+  .rf-row .r{white-space:nowrap;text-align:right;font-weight:700}
+  .rf-item{padding:.3mm 0}
+  .rf-item .nm{font-size:13px;font-weight:700;overflow-wrap:anywhere}
+  .rf-item .rf-ia{font-size:12.5px;font-weight:600}
+  .rf-item .rf-ia .r{font-weight:800}
+  .rf-item .ex{font-size:12px;font-weight:600}
+  .rf-final{font-size:15.5px;font-weight:800;line-height:1.25}
+  .rf-final .r{font-weight:800}
+  .rf-net{font-size:13px}
+  .rf-save{text-align:center;font-size:13px;font-weight:800}
+  .rf-title{text-align:center;font-size:13px;font-weight:800;letter-spacing:.08em;border:1px solid #000;margin:.4mm 0 .8mm;padding:.3mm 0}
+  .rf-qr{text-align:center;break-inside:avoid;page-break-inside:avoid}
+  .t58 .qr img{display:block;width:100%;height:auto;image-rendering:pixelated}
+  /* template 2 — Modern Bold Boxed */
+  .tpl-bold .receipt-frame{border-width:2.5px}
+  .tpl-bold .rf-head{background:#000;margin:-1mm -1.5mm 0;padding:1.4mm 1.5mm}
+  .tpl-bold .rf-head,.tpl-bold .rf-head *{color:#fff}
+  .tpl-bold .rf-finalbox{background:#000;border-top:0}
+  .tpl-bold .rf-finalbox,.tpl-bold .rf-finalbox *{color:#fff}
+  .tpl-bold .rf-sec{border-top-width:2px}
+  .tpl-bold .rf-head+.rf-sec{border-top:0}
+  /* template 3 — Minimalist Boutique Frame */
+  .tpl-minimal .rf-name{letter-spacing:.14em;text-transform:uppercase;font-weight:700}
+  .tpl-minimal .rf-sec{border-top:1px dotted #000;padding:1.3mm 1.5mm}
+  .tpl-minimal .rf-sec:first-child{border-top:0}
+  .tpl-minimal .receipt-frame.bdr-solid{border-width:1px}
+  .tpl-minimal .rf-item{padding:.8mm 0;border-bottom:1px dotted #000}
+  .tpl-minimal .rf-item:last-child{border-bottom:0}
+  /* template 4 — GST Tax Invoice Pro */
+  .tpl-gst .rf-ih{border-bottom:1px solid #000;padding-bottom:.3mm;margin-bottom:.4mm}
+  .tpl-gst .rf-item{border-bottom:1px dashed #000}
+  .tpl-gst .rf-item:last-child{border-bottom:0}
+  /* template 5 — Express Quick-Slip (paper saving) */
+  .tpl-express{line-height:1.2}
+  .tpl-express .rf-sec{padding:.4mm 1.5mm}
+  .tpl-express .rf-item{padding:.1mm 0}
+  .tpl-express .rf-item .nm{font-size:12.5px}
+  @media print{
+    html,body{overflow:visible!important}
+    .t58-sheet{width:100%!important;overflow:visible!important}
+    .t58 .rf-sec,.t58 .rf-item,.t58 .rf-row{break-inside:avoid;page-break-inside:avoid}
+    .t58 .receipt-frame{overflow:visible!important}
+    .t58 .tpl-bold,.tpl-bold .rf-head,.tpl-bold .rf-finalbox{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  }`;
+  document.head.appendChild(st);
+}
+const thermalNote = f => /^(58|80)$/.test(normPaper(f)) ? '<div class="text-xs rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 mb-2">🖨 Thermal printing: in the browser Print window set <b>Margins: None</b> and <b>Scale: 100%</b> (or Default) so the frame is not cut.</div>' : '';
+
+/* ===================== 23. BOOT — MUST STAY THE LAST LINES OF THIS FILE =====================
+   Everything above (including later "UPDATE" blocks) is initialised before anything runs.
+   (A boot placed earlier crashed the online store with "Cannot access … before initialization".) */
+/* public (non-secret) config: relay URL + automation switches, payment / support details */
+onSnapshot(doc(db, 'public_config', 'whatsapp'), d => { S.waPub = d.exists() ? d.data() : {}; if (!S.user && $('#lgForm') && S.loginMode !== 'p' && !val('lgId') && !val('lgPw')) renderLogin(); }, () => { });
+onSnapshot(doc(db, 'public_config', 'system'), d => { if (!d.exists()) return; const x = d.data(); Object.assign(PAYMENT, { supportPhone: x.supportPhone || '', supportWhatsapp: x.supportWhatsapp || '', upiId: x.upiId || '', qrImage: x.qrImage || '', bankInfo: x.bankInfo || '' }); if (num(x.remindDays) > 0) REMIND_DAYS = num(x.remindDays); }, () => { });
+if (view === 'shop') startShop(); else if (view === 'receipt') startReceipt(); else { onAuthStateChanged(auth, handleUser); }
