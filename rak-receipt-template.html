@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en" data-paper="58mm">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAK-Books — Thermal Receipt Template</title>
+<style>
+/* =====================================================================
+   RAK-Books multi-tenant thermal receipt  (58 mm / 80 mm)
+   • every shop detail comes from {{tenant.*}} — nothing is hard-coded in the markup
+   • thin solid frame on all 4 sides, right-side padding, amounts never wrap / clip
+   Tune the printer-head safety here:  --w = receipt width inside the paper
+     58 mm paper → 54 mm (2 mm safe margin each side).  If the right border is still cut, use 48 mm.
+     80 mm paper → 76 mm.  If cut, use 72 mm.
+   ===================================================================== */
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#e5e7eb;color:#000;font-family:Arial,Helvetica,"Noto Sans Bengali","Noto Sans",sans-serif}
+
+/* ---------- the receipt ---------- */
+.receipt{
+  --w:54mm; --fs:12px; --fs-sub:11.5px; --fs-name:17px; --fs-final:15.5px;
+  --qty:9mm; --amt:17mm; --padl:2.2mm; --padr:7px;                         /* --padr: inner right padding (6–8 px) */
+  box-sizing:border-box; width:var(--w); max-width:100%; margin:0 auto; background:#fff; color:#000;
+  border:1px solid #000;                                                  /* crisp outer border, all 4 sides */
+  padding:2mm var(--padr) 2mm var(--padl);
+  font-size:var(--fs); font-weight:600; line-height:1.3; font-variant-numeric:tabular-nums;
+  overflow:visible; -webkit-print-color-adjust:exact; print-color-adjust:exact;
+}
+.receipt[data-paper="58mm"]{--w:54mm;--fs:12px;--fs-sub:11.5px;--fs-name:17px;--fs-final:15.5px;--qty:9mm;--amt:17mm}
+.receipt[data-paper="80mm"]{--w:76mm;--fs:13px;--fs-sub:12px;--fs-name:20px;--fs-final:17px;--qty:12mm;--amt:23mm}
+.receipt *{color:#000}
+
+/* sections: the divider lines run into the frame, the content keeps its padding */
+.sec{margin:0 calc(var(--padr) * -1) 0 calc(var(--padl) * -1);padding:1.1mm var(--padr) 1.1mm var(--padl);border-top:1px solid #000;overflow:visible}
+.sec:first-child{border-top:0}
+.c{text-align:center;overflow-wrap:anywhere}
+.t{text-align:left;overflow-wrap:anywhere}
+.b{font-weight:800}
+.shop-name{font-size:var(--fs-name);font-weight:800;line-height:1.2;text-align:center;overflow-wrap:anywhere}
+
+/* label ........ value rows (totals, GST, payment). Values never wrap, never clip. */
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.row .k{min-width:0;overflow-wrap:anywhere}
+.row .v{flex:none;white-space:nowrap;text-align:right;font-weight:700}
+.final{font-size:var(--fs-final);font-weight:800;line-height:1.25}
+.final .v{font-weight:800}
+.net .v{font-weight:800}
+
+/* item table: Item | Qty | Amount */
+table.items{width:100%;border-collapse:collapse;table-layout:fixed}
+table.items col.q{width:var(--qty)}
+table.items col.a{width:var(--amt)}
+table.items th{padding:.4mm 0 .8mm;font-weight:800;border-bottom:1px solid #000}
+table.items th.l,table.items td.nm{text-align:left}
+table.items th.c,table.items td.q{text-align:center}
+table.items th.r,table.items td.a{text-align:right}
+table.items td{padding:0;vertical-align:top}
+table.items td.nm{font-weight:700;overflow-wrap:anywhere;padding-right:2mm}
+table.items td.a{white-space:nowrap;font-weight:800}                    /* amounts: one line, always */
+table.items tbody.item tr.main td{padding-top:1.6mm}                    /* clear vertical spacing between products … */
+table.items tbody.item tr.sub td{padding-bottom:1.6mm}
+table.items tbody.item+tbody.item tr.main td{border-top:1px dashed #000} /* … and a thin divider line */
+table.items td.sub{padding-left:3.2mm;font-size:var(--fs-sub);font-weight:500;color:#222;overflow-wrap:anywhere}   /* MRP / discount, indented, lighter */
+.sec.items-sec{padding-top:.6mm}
+
+.save{text-align:center;font-weight:800;font-size:calc(var(--fs) + 1px)}
+.policy{text-align:center;white-space:pre-line;overflow-wrap:anywhere}
+.qr-wrap{text-align:center;break-inside:avoid;page-break-inside:avoid}
+.qr{display:block;width:32mm;height:32mm;margin:1.5mm auto;padding:2px;background:#fff;border:1px solid #000;image-rendering:pixelated;object-fit:contain}
+.receipt[data-paper="80mm"] .qr{width:34mm;height:34mm}
+.thanks{text-align:center;font-weight:800}
+.powered{text-align:center;font-size:var(--fs-sub);font-weight:500}
+.feed{height:0}
+
+/* ---------- preview page chrome (never printed) ---------- */
+.stage{padding:16px;display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;justify-content:center}
+.panel{width:290px;background:#fff;border-radius:12px;padding:14px;box-shadow:0 2px 10px rgba(0,0,0,.1);font-size:13px}
+.panel h1{font-size:15px;margin:0 0 8px}.panel label{display:block;font-weight:700;margin:10px 0 3px}
+.panel select,.panel button{width:100%;padding:8px;border-radius:8px;border:1px solid #cbd5e1;font:inherit}
+.panel button{background:#4f46e5;color:#fff;border:0;font-weight:700;margin-top:12px;cursor:pointer}
+.panel .chk{display:flex;gap:8px;align-items:center;font-weight:600;margin-top:8px}.panel .chk input{width:auto}
+.panel small{display:block;color:#64748b;margin-top:10px;line-height:1.4}
+.paper{background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.18);padding:0}
+html[data-paper="58mm"] .paper{width:58mm}html[data-paper="80mm"] .paper{width:80mm}
+
+/* ---------- printing ---------- */
+@page{margin:0}                                       /* the exact @page size rule is injected by RakReceipt.setPaper() */
+@media print{
+  html,body{background:#fff!important;margin:0!important;padding:0!important;overflow:visible!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  html[data-paper="58mm"] body{width:58mm!important;max-width:58mm!important}
+  html[data-paper="80mm"] body{width:80mm!important;max-width:80mm!important}
+  .no-print{display:none!important}
+  .stage{display:block!important;padding:0!important;margin:0!important}
+  .paper{box-shadow:none!important;width:100%!important}
+  .receipt{margin:0 auto!important;border:1px solid #000!important;box-shadow:none!important;overflow:visible!important}
+  .sec,.row,table.items tbody.item,.qr-wrap{break-inside:avoid;page-break-inside:avoid}
+  .feed{height:14mm}                                  /* paper feed after the slip */
+}
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <div class="panel no-print">
+    <h1>Receipt preview</h1>
+    <label for="selTenant">Tenant (sample data only)</label>
+    <select id="selTenant"></select>
+    <label for="selPaper">Paper</label>
+    <select id="selPaper"><option value="58mm">58 mm</option><option value="80mm">80 mm</option></select>
+    <label class="chk"><input type="checkbox" id="chkPowered"> Show “Powered by RAK-Books”</label>
+    <button id="btnPrint" type="button">🖨 Print</button>
+    <small>In the browser Print window choose paper <b>58 mm / 80 mm</b>, <b>Margins: None</b>, <b>Scale: 100%</b> (or Default). Use a narrower <code>--w</code> in the CSS if your printer head clips the right border.</small>
+  </div>
+  <div class="paper"><div id="out"></div></div>
+</div>
+
+<!-- =====================================================================
+     TEMPLATE — only placeholders; no shop identity inside.
+       {{path}}            escaped value          {{#path}}…{{/path}}   shown if truthy / repeated for arrays
+       {{^path}}…{{/path}} shown if empty
+     ===================================================================== -->
+<template id="rk-tpl">
+<div class="receipt" data-paper="{{tenant.paperSize}}">
+
+  <div class="sec head">
+    <div class="shop-name">{{tenant.name}}</div>
+    {{#tenant.address}}<div class="c">{{tenant.address}}</div>{{/tenant.address}}
+    {{#tenant.pin}}<div class="c">PIN: {{tenant.pin}}</div>{{/tenant.pin}}
+    {{#tenant.phone}}<div class="c">Ph: {{tenant.phone}}</div>{{/tenant.phone}}
+    {{#tenant.gstin}}<div class="c">GSTIN: {{tenant.gstin}}</div>{{/tenant.gstin}}
+  </div>
+
+  <div class="sec">
+    <div class="t b">Bill No: {{bill.no}}</div>
+    <div class="t">Date: {{bill.dateTime}}</div>
+    <div class="t">Customer: {{bill.customer.name}}{{#bill.customer.phone}} ({{bill.customer.phone}}){{/bill.customer.phone}}</div>
+    {{#bill.customer.pin}}<div class="t">PIN: {{bill.customer.pin}}</div>{{/bill.customer.pin}}
+  </div>
+
+  <div class="sec items-sec">
+    <table class="items">
+      <colgroup><col><col class="q"><col class="a"></colgroup>
+      <thead><tr><th class="l">Item</th><th class="c">Qty</th><th class="r">Amount</th></tr></thead>
+      {{#items}}
+      <tbody class="item">
+        <tr class="main"><td class="nm">{{no}}. {{title}}</td><td class="q">{{qty}}</td><td class="a">{{amount}}</td></tr>
+        <tr class="sub"><td class="sub" colspan="3">{{qty}} x {{rate}}{{#mrp}} | MRP {{mrp}}{{/mrp}}{{#discount}} | Disc {{discount}}{{/discount}}</td></tr>
+      </tbody>
+      {{/items}}
+    </table>
+  </div>
+
+  <div class="sec">
+    <div class="row"><span class="k">Total Quantity</span><span class="v">{{bill.totalQty}} pcs</span></div>
+    <div class="row"><span class="k">Total MRP</span><span class="v">Rs. {{bill.totalMrp}}</span></div>
+    {{#bill.invoiceDiscount}}<div class="row"><span class="k">Invoice Discount</span><span class="v">- Rs. {{bill.invoiceDiscount}}</span></div>{{/bill.invoiceDiscount}}
+    {{#bill.exchangeAdj}}<div class="row"><span class="k">Exchange / Return adj.</span><span class="v">- Rs. {{bill.exchangeAdj}}</span></div>{{/bill.exchangeAdj}}
+    <div class="row b"><span class="k">Total Discount</span><span class="v">Rs. {{bill.totalDiscount}}</span></div>
+  </div>
+
+  <div class="sec"><div class="row final"><span class="k">FINAL PRICE</span><span class="v">Rs. {{bill.finalPrice}}</span></div></div>
+
+  {{#bill.gst.included}}
+  <div class="sec">
+    <div class="row"><span class="k">GST included</span><span class="v">Rs. {{bill.gst.included}}</span></div>
+    {{#bill.gst.cgst}}<div class="row"><span class="k">&nbsp;&nbsp;CGST</span><span class="v">Rs. {{bill.gst.cgst}}</span></div>{{/bill.gst.cgst}}
+    {{#bill.gst.sgst}}<div class="row"><span class="k">&nbsp;&nbsp;SGST</span><span class="v">Rs. {{bill.gst.sgst}}</span></div>{{/bill.gst.sgst}}
+    {{#bill.gst.igst}}<div class="row"><span class="k">&nbsp;&nbsp;IGST</span><span class="v">Rs. {{bill.gst.igst}}</span></div>{{/bill.gst.igst}}
+  </div>
+  {{/bill.gst.included}}
+
+  <div class="sec">
+    {{#bill.pay.cash}}<div class="row"><span class="k">Cash</span><span class="v">Rs. {{bill.pay.cash}}</span></div>{{/bill.pay.cash}}
+    {{#bill.pay.upi}}<div class="row"><span class="k">PhonePe / UPI</span><span class="v">Rs. {{bill.pay.upi}}</span></div>{{/bill.pay.upi}}
+    {{#bill.pay.card}}<div class="row"><span class="k">Card</span><span class="v">Rs. {{bill.pay.card}}</span></div>{{/bill.pay.card}}
+    {{#bill.pay.change}}
+    <div class="row"><span class="k">Amount Received</span><span class="v">Rs. {{bill.pay.received}}</span></div>
+    <div class="row"><span class="k">Change Returned</span><span class="v">Rs. {{bill.pay.change}}</span></div>
+    {{/bill.pay.change}}
+    {{#bill.prev.on}}
+    <div class="row"><span class="k">Previous Due</span><span class="v">Rs. {{bill.prev.due}}</span></div>
+    <div class="row"><span class="k">Current Bill</span><span class="v">Rs. {{bill.finalPrice}}</span></div>
+    <div class="row b"><span class="k">Total Payable</span><span class="v">Rs. {{bill.prev.payable}}</span></div>
+    <div class="row b"><span class="k">Paid Amount</span><span class="v">Rs. {{bill.pay.paid}}</span></div>
+    <div class="row net"><span class="k">Net Due</span><span class="v">Rs. {{bill.prev.netDue}}</span></div>
+    {{/bill.prev.on}}
+    {{^bill.prev.on}}
+    <div class="row b"><span class="k">Total Paid</span><span class="v">Rs. {{bill.pay.paid}}</span></div>
+    <div class="row b"><span class="k">Due / Balance</span><span class="v">Rs. {{bill.pay.due}}</span></div>
+    {{/bill.prev.on}}
+  </div>
+
+  {{#bill.saved}}<div class="sec save">YOU SAVED Rs. {{bill.saved}}</div>{{/bill.saved}}
+
+  <div class="sec">
+    {{#tenant.exchangePolicy}}<div class="policy">{{tenant.exchangePolicy}}</div>{{/tenant.exchangePolicy}}
+    {{#qr.src}}
+    <div class="qr-wrap"><img class="qr" src="{{qr.src}}" alt="UPI QR"><div class="c b">{{qr.caption}}</div></div>
+    {{/qr.src}}
+    <div class="thanks">Thank You! Visit Again</div>
+    {{#tenant.showPoweredBy}}<div class="powered">Powered by RAK-Books</div>{{/tenant.showPoweredBy}}
+  </div>
+</div>
+<div class="feed"></div>
+</template>
+
+<script>
+/* =====================================================================
+   RakReceipt — tiny render / preview helper (no dependencies)
+     RakReceipt.render(data, mountElement)     data = { tenant:{…}, bill:{…} }  (shape below)
+     RakReceipt.setPaper('58mm' | '80mm')      sets data-paper + injects the exact @page rule
+     RakReceipt.html(data)                     returns the receipt HTML string (e.g. for an iframe / printHTML)
+   tenant: name, address, phone, gstin, pin, upiQrUrl, exchangePolicy, showPoweredBy, paperSize
+   bill  : no, dateTime, customer{name,phone,pin}, items[{name,variant,qty,rate,mrp,discount}],
+           invoiceDiscount, exchangeAdj, gstIncluded, gstType ('cgst_sgst'|'igst'),
+           payment{cash,upi,card,received}, previousDue (optional)
+   ===================================================================== */
+(function (root) {
+  'use strict';
+  var tplSrc = function () { return document.getElementById('rk-tpl').innerHTML; };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); };
+  var num = function (v) { v = Number(v); return isFinite(v) ? v : 0; };
+  var r2 = function (n) { return Math.round((num(n) + Number.EPSILON) * 100) / 100; };
+  var f2 = function (n) { return r2(n).toFixed(2); };                       // every amount: exactly 2 decimals
+  var opt = function (n) { return num(n) ? f2(n) : ''; };                    // '' hides the row
+
+  /* ---- mini template engine ---- */
+  function lookup(path, stack) {
+    var parts = path.split('.');
+    for (var i = stack.length - 1; i >= 0; i--) {
+      var v = stack[i], ok = true;
+      for (var k = 0; k < parts.length; k++) { if (v != null && typeof v === 'object' && parts[k] in v) v = v[parts[k]]; else { ok = false; break; } }
+      if (ok) return v;
+    }
+    return '';
+  }
+  function render(tpl, stack) {
+    tpl = tpl.replace(/\{\{([#^])([\w.]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g, function (m, type, key, inner) {
+      var v = lookup(key, stack), truthy = Array.isArray(v) ? v.length > 0 : !!v;
+      if (type === '^') return truthy ? '' : render(inner, stack);
+      if (!truthy) return '';
+      if (Array.isArray(v)) return v.map(function (x) { return render(inner, stack.concat([x])); }).join('');
+      return render(inner, typeof v === 'object' ? stack.concat([v]) : stack);
+    });
+    return tpl.replace(/\{\{([\w.]+)\}\}/g, function (m, key) { return esc(lookup(key, stack)); });
+  }
+
+  var safeUrl = function (u) { u = String(u || '').trim(); return /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,|blob:|\.{0,2}\/)/i.test(u) ? u : ''; };
+  var normPaper = function (p) { return String(p || '').indexOf('80') >= 0 ? '80mm' : '58mm'; };
+
+  /* ---- raw data → display values ---- */
+  function view(data) {
+    var t = data.tenant || {}, b = data.bill || {}, c = b.customer || {}, paper = normPaper(t.paperSize);
+    var items = (b.items || []).map(function (l, i) {
+      var qty = num(l.qty) || 1, rate = num(l.rate), disc = num(l.discount), amt = r2(qty * rate - disc);
+      return { _amt: amt, _mrp: num(l.mrp) || rate, qty: qty, no: i + 1, title: l.name + (l.variant ? ' (' + l.variant + ')' : ''), rate: f2(rate), amount: f2(amt), mrp: num(l.mrp) ? f2(l.mrp) : '', discount: disc ? f2(disc) : '' };
+    });
+    var sumAmt = r2(items.reduce(function (a, x) { return a + x._amt; }, 0)), totalQty = items.reduce(function (a, x) { return a + x.qty; }, 0);
+    var totalMrp = r2(items.reduce(function (a, x) { return a + x._mrp * x.qty; }, 0));
+    var inv = r2(b.invoiceDiscount), exch = r2(b.exchangeAdj), fin = r2(sumAmt - inv - exch), totalDisc = Math.max(0, r2(totalMrp - fin));
+    // GST: CGST is rounded down to the paisa, SGST = total GST − CGST  → CGST + SGST always equals "GST included"
+    var gst = r2(b.gstIncluded), gv = { included: opt(gst), cgst: '', sgst: '', igst: '' };
+    if (gst) { if (b.gstType === 'igst') gv.igst = f2(gst); else { var p = Math.round(gst * 100), cg = Math.floor(p / 2); gv.cgst = f2(cg / 100); gv.sgst = f2((p - cg) / 100); } }
+    var py = b.payment || {}, cash = num(py.cash), upi = num(py.upi), card = num(py.card), paid = r2(cash + upi + card);
+    var received = num(py.received), change = received > paid ? r2(received - paid) : 0, due = Math.max(0, r2(fin - paid));
+    var hasPrev = b.previousDue !== undefined && b.previousDue !== null && b.previousDue !== '', pd = hasPrev ? r2(b.previousDue) : 0, netDue = r2(pd + due);
+    var upiQr = safeUrl(t.upiQrUrl), capDue = hasPrev ? netDue : due;
+    return {
+      tenant: { name: t.name || '', address: t.address || '', phone: t.phone || '', gstin: t.gstin || '', pin: t.pin || '', exchangePolicy: t.exchangePolicy || '', showPoweredBy: !!t.showPoweredBy, paperSize: paper },
+      bill: { no: b.no || '', dateTime: b.dateTime || '', customer: { name: c.name || 'Walk-in', phone: c.phone || '', pin: c.pin || '' },
+        totalQty: totalQty, totalMrp: f2(totalMrp), invoiceDiscount: opt(inv), exchangeAdj: opt(exch), totalDiscount: f2(totalDisc), finalPrice: f2(fin), gst: gv,
+        pay: { cash: opt(cash), upi: opt(upi), card: opt(card), received: f2(received), change: opt(change), paid: f2(paid), due: f2(due) },
+        prev: { on: hasPrev, due: f2(pd), payable: f2(pd + fin), netDue: f2(netDue) }, saved: opt(totalDisc) },
+      items: items,
+      qr: { src: upiQr, caption: capDue > 0 ? 'Scan to pay Rs. ' + f2(capDue) + ' (UPI)' : 'UPI / Quick Pay QR' }
+    };
+  }
+
+  function html(data) { return render(tplSrc(), [view(data)]); }
+
+  function setPaper(p) {
+    p = normPaper(p);
+    document.documentElement.setAttribute('data-paper', p);
+    var s = document.getElementById('rk-page'); if (!s) { s = document.createElement('style'); s.id = 'rk-page'; document.head.appendChild(s); }
+    s.textContent = '@page{size:' + p + ' auto;margin:0}';              // Chrome may ignore "auto" — then pick the roll size in the print dialog
+    return p;
+  }
+  function renderTo(data, el) { setPaper((data.tenant || {}).paperSize); el = el || document.getElementById('out'); el.innerHTML = html(data); return el; }
+
+  root.RakReceipt = { render: renderTo, html: html, setPaper: setPaper, view: view };
+})(window);
+
+/* =====================================================================
+   DEMO / PREVIEW ONLY — sample tenants. "NAMITA STORE" lives here and nowhere else.
+   ===================================================================== */
+var SAMPLE_TENANTS = {
+  namita: {
+    label: 'Sample tenant A (NAMITA STORE)',
+    tenant: { name: 'NAMITA STORE', address: 'Bagdahar, Jiaganj, Murshidabad', pin: '742123', phone: '9563040571', gstin: '19ABCDE1234F1Z5',
+      upiQrUrl: 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges"><rect width="29" height="29" fill="#fff"/><path d="M2 2h7v7H2zM20 2h7v7h-7zM2 20h7v7H2z" fill="#000"/><path d="M4 4h3v3H4zM22 4h3v3h-3zM4 22h3v3H4zM12 3h2v2h-2zM15 6h2v3h-2zM11 10h3v2h-3zM17 11h4v2h-4zM3 12h3v2H3zM9 14h2v3H9zM13 15h3v2h-3zM19 15h2v3h-2zM23 13h3v2h-3zM12 19h3v3h-3zM17 20h2v2h-2zM21 21h5v2h-5zM12 25h5v2h-5zM22 25h3v2h-3z" fill="#000"/></svg>'),
+      exchangePolicy: 'Exchange within 7 days with bill.\nNo cash refund.', showPoweredBy: true, paperSize: '58mm' },
+    bill: { no: 'INV-2026-0142', dateTime: '26 Dec 2026, 1:15 pm', customer: { name: 'Rina Das', phone: '9876543210', pin: '742101' },
+      items: [{ name: 'Sample Cotton Shirt', variant: 'M', qty: 2, rate: 574, mrp: 699 }, { name: 'Sample Kurti', variant: 'Color: Blue', qty: 1, rate: 899, mrp: 1099 }, { name: 'Sample Dupatta', variant: '', qty: 1, rate: 550, mrp: 650, discount: 0 }],
+      invoiceDiscount: 0, exchangeAdj: 0, gstIncluded: 123.67, gstType: 'cgst_sgst', payment: { cash: 2000 }, previousDue: 150 }
+  },
+  other: {
+    label: 'Sample tenant B (another shop)',
+    tenant: { name: 'Demo Boutique & Gifts', address: '12 Market Road, Sample Town', pin: '700001', phone: '9000000000', gstin: '', upiQrUrl: '', exchangePolicy: 'Goods once sold will not be taken back.', showPoweredBy: false, paperSize: '80mm' },
+    bill: { no: 'DB-0007', dateTime: '26 Dec 2026, 6:40 pm', customer: { name: 'Walk-in', phone: '', pin: '' },
+      items: [{ name: 'Sample Silk Saree', variant: 'Red', qty: 1, rate: 2499, mrp: 2999 }, { name: 'Gift Box With A Very Long Product Name To Test Wrapping', variant: '', qty: 3, rate: 120.5, mrp: 150 }],
+      invoiceDiscount: 50, exchangeAdj: 100, gstIncluded: 0, payment: { cash: 2700, received: 3000 } }
+  }
+};
+(function () {
+  var selT = document.getElementById('selTenant'), selP = document.getElementById('selPaper'), chk = document.getElementById('chkPowered');
+  Object.keys(SAMPLE_TENANTS).forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = SAMPLE_TENANTS[k].label; selT.appendChild(o); });
+  function draw() {
+    var s = SAMPLE_TENANTS[selT.value], data = { tenant: Object.assign({}, s.tenant, { paperSize: selP.value, showPoweredBy: chk.checked }), bill: s.bill };
+    RakReceipt.render(data);
+  }
+  selT.onchange = function () { var s = SAMPLE_TENANTS[selT.value]; selP.value = s.tenant.paperSize; chk.checked = !!s.tenant.showPoweredBy; draw(); };
+  selP.onchange = draw; chk.onchange = draw;
+  document.getElementById('btnPrint').onclick = function () { window.print(); };
+  selT.onchange();
+})();
+</script>
+</body>
+</html>
