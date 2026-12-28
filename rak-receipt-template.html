@@ -118,6 +118,8 @@ html[data-paper="58mm"] .paper{width:58mm}html[data-paper="80mm"] .paper{width:8
      TEMPLATE — only placeholders; no shop identity inside.
        {{path}}            escaped value          {{#path}}…{{/path}}   shown if truthy / repeated for arrays
        {{^path}}…{{/path}} shown if empty
+       Inside <table> the section markers are written as <!--{{#items}}--> … <!--{{/items}}--> (plain text
+       there would be thrown out of the table by the HTML parser); the engine unwraps those comments.
      ===================================================================== -->
 <template id="rk-tpl">
 <div class="receipt" data-paper="{{tenant.paperSize}}">
@@ -141,12 +143,12 @@ html[data-paper="58mm"] .paper{width:58mm}html[data-paper="80mm"] .paper{width:8
     <table class="items">
       <colgroup><col><col class="q"><col class="a"></colgroup>
       <thead><tr><th class="l">Item</th><th class="c">Qty</th><th class="r">Amount</th></tr></thead>
-      {{#items}}
+      <!--{{#items}}-->
       <tbody class="item">
         <tr class="main"><td class="nm">{{no}}. {{title}}</td><td class="q">{{qty}}</td><td class="a">{{amount}}</td></tr>
         <tr class="sub"><td class="sub" colspan="3">{{qty}} x {{rate}}{{#mrp}} | MRP {{mrp}}{{/mrp}}{{#discount}} | Disc {{discount}}{{/discount}}</td></tr>
       </tbody>
-      {{/items}}
+      <!--{{/items}}-->
     </table>
   </div>
 
@@ -217,7 +219,7 @@ html[data-paper="58mm"] .paper{width:58mm}html[data-paper="80mm"] .paper{width:8
    ===================================================================== */
 (function (root) {
   'use strict';
-  var tplSrc = function () { return document.getElementById('rk-tpl').innerHTML; };
+  var tplSrc = function () { return document.getElementById('rk-tpl').innerHTML.replace(/<!--\s*(\{\{[#^\/][\w.]+\}\})\s*-->/g, '$1'); };   // unwrap <!--{{#x}}--> markers
   var esc = function (s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); };
   var num = function (v) { v = Number(v); return isFinite(v) ? v : 0; };
   var r2 = function (n) { return Math.round((num(n) + Number.EPSILON) * 100) / 100; };
@@ -245,7 +247,7 @@ html[data-paper="58mm"] .paper{width:58mm}html[data-paper="80mm"] .paper{width:8
     return tpl.replace(/\{\{([\w.]+)\}\}/g, function (m, key) { return esc(lookup(key, stack)); });
   }
 
-  var safeUrl = function (u) { u = String(u || '').trim(); return /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,|blob:|\.{0,2}\/)/i.test(u) ? u : ''; };
+  var safeUrl = function (u) { u = String(u || '').trim(); return /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,|blob:|\.{0,2}\/)/i.test(u) ? u : ''; };
   var normPaper = function (p) { return String(p || '').indexOf('80') >= 0 ? '80mm' : '58mm'; };
 
   /* ---- raw data → display values ---- */
@@ -308,7 +310,7 @@ var SAMPLE_TENANTS = {
     tenant: { name: 'Demo Boutique & Gifts', address: '12 Market Road, Sample Town', pin: '700001', phone: '9000000000', gstin: '', upiQrUrl: '', exchangePolicy: 'Goods once sold will not be taken back.', showPoweredBy: false, paperSize: '80mm' },
     bill: { no: 'DB-0007', dateTime: '26 Dec 2026, 6:40 pm', customer: { name: 'Walk-in', phone: '', pin: '' },
       items: [{ name: 'Sample Silk Saree', variant: 'Red', qty: 1, rate: 2499, mrp: 2999 }, { name: 'Gift Box With A Very Long Product Name To Test Wrapping', variant: '', qty: 3, rate: 120.5, mrp: 150 }],
-      invoiceDiscount: 50, exchangeAdj: 100, gstIncluded: 0, payment: { cash: 2700, received: 3000 } }
+      invoiceDiscount: 50, exchangeAdj: 100, gstIncluded: 0, payment: { cash: 2710.5, received: 3000 } }
   }
 };
 (function () {
