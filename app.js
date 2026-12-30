@@ -5447,6 +5447,169 @@ A.tplPrev = () => { const el = document.getElementById('tplPrev'); if (el) el.in
 }
 const thermalNote = f => /^(58|80)$/.test(normPaper(f)) ? '<div class="text-xs rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 mb-2">🖨 Thermal printing: in the browser Print window set <b>Margins: None</b> and <b>Scale: 100%</b> (or Default) so the frame is not cut.</div>' : '';
 
+
+/* =====================================================================
+   UPDATE 18 — WhatsApp Cloud API (RAK-Books) + Credit Wallet + QR Linked
+   যোগ হয়েছে বিদ্যমান wastore / whatsapp পেজের ভেতরে; পুরোনো manual/api
+   মোড, template, outbox — কিছুই বদলায়নি।
+   Backend: functions/whatsapp.js  (waAdmin / waSendBill / waBridge)
+   ===================================================================== */
+const WA_FN_BASE = 'https://asia-south1-' + firebaseConfig.projectId + '.cloudfunctions.net';
+const WAX = { wallet: null, poll: null, connected: false, admStore: '', adm: null };
+async function waFn(fn, body) {
+  const t = await auth.currentUser.getIdToken();
+  const r = await fetch(WA_FN_BASE + '/' + fn, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && !j.error) throw new Error('Server error ' + r.status);
+  return j;
+}
+/* live wallet listener (owner/staff শুধু পড়তে পারে — rules-এ write বন্ধ) */
+const _waStoreListen0 = waStoreListen;
+waStoreListen = function () {
+  _waStoreListen0();
+  if (!S.user || S.user.isDelivery || !S.store) return;
+  dunsubs.push(onSnapshot(sdoc('wa_wallet', 'main'), d => {
+    WAX.wallet = d.exists() ? d.data() : { balance: 0, ratePerMsg: 1 };
+    const e = $('#waxBal'); if (e) e.innerHTML = waxBalHTML();
+  }, e => console.warn('wa_wallet', e.message)));
+};
+function waxBalHTML() {
+  const w = WAX.wallet || { balance: 0, ratePerMsg: 1 }, rate = num(w.ratePerMsg) || 1;
+  const low = num(w.balance) < rate * 10;
+  return `WhatsApp ব্যালেন্স: <b>${money(w.balance)}</b> <span class="text-xs text-slate-500">(প্রতি মেসেজ ${money(rate)})</span>` +
+    (low ? ' <span class="text-red-600 font-bold">⚠ Low Balance — Admin-এর কাছ থেকে রিচার্জ করুন</span>' : '');
+}
+/* ---- দোকানদারের কার্ড (wastore পেজের নিচে যোগ হয়) ---- */
+function waxStoreCard() {
+  const c = WS.cfg || {}, mode = c.whatsapp_mode || 'manual', approved = !!(S.store && S.store.waCloudApproved);
+  const disc = c.sessionStatus === 'disconnected' && mode === 'qr_linked';
+  return card(`<div class="font-semibold mb-1">☁ RAK-Books WhatsApp (Cloud API / QR Linked)</div>
+  ${disc ? '<div class="bg-red-50 border border-red-200 text-red-700 rounded-lg p-2 text-sm mb-2 font-semibold">⚠ WhatsApp ডিসকানেক্ট হয়েছে — Reconnect WhatsApp করুন (নিচে qr_linked বেছে আবার Connect করুন)</div>' : ''}
+  <div class="grid md:grid-cols-2 gap-3">
+    <div><label class="${LBL}">মাধ্যম (whatsapp_mode)</label>
+      <select id="wax_mode" class="${IN}" onchange="A.waxMode()">
+        <option value="manual" ${mode === 'manual' ? 'selected' : ''}>Off / Manual Only</option>
+        <option value="cloud_api" ${mode === 'cloud_api' ? 'selected' : ''} ${approved ? '' : 'disabled'}>RAK-Books Cloud API ${approved ? '' : '🔒'}</option>
+        <option value="qr_linked" ${mode === 'qr_linked' ? 'selected' : ''}>Personal WhatsApp QR Linked (Beta)</option>
+      </select>
+      ${approved ? '' : '<div class="text-xs text-amber-700 mt-1">🔒 Cloud API চালু করতে Admin-এর সাথে যোগাযোগ করুন (Contact Admin)</div>'}</div>
+    <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="wax_auto" type="checkbox" ${c.auto_send ? 'checked' : ''}> Auto-Send (বিল সেভ হলেই মেসেজ যাবে)</label></div>
+  </div>
+  <div id="waxBal" class="mt-3 text-sm">${waxBalHTML()}</div>
+  <div id="wax_qr" class="${mode === 'qr_linked' ? '' : 'hidden'} mt-3 border-t pt-3">
+    <div class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">⚠ <b>সতর্কবার্তা:</b> নিজের নম্বর QR দিয়ে লিংক করলে নম্বর ব্যান/ব্লক, সেশন কাটা বা মেসেজ ডেলিভারি ফেল হতে পারে। এই ঝুঁকি আপনার নিজের।
+      <label class="flex items-center gap-2 mt-2 font-semibold"><input id="wax_consent" type="checkbox" onchange="A.waxConsent()"> আমি বুঝেছি ও সম্মত আছি</label></div>
+    <div id="wax_phone_row" class="hidden mt-3">
+      <div class="flex flex-wrap gap-2 items-end"><div class="flex-1 min-w-[200px]"><label class="${LBL}">ফোন নম্বর (country code সহ)</label>
+      <input id="wax_phone" class="${IN}" placeholder="+91XXXXXXXXXX" value="${esc(c.linkedPhone || '')}"></div>
+      <button class="${BGR}" onclick="A.waxConnect()">Connect</button></div>
+      <div id="wax_status" class="text-sm mt-2">${c.sessionStatus === 'connected' ? '✅ <b class="text-emerald-600">Connected</b> (' + esc(c.linkedPhone || '') + ')' : ''}</div>
+      <img id="wax_qrimg" class="hidden mt-2" style="width:240px;height:240px" alt="QR">
+    </div>
+  </div>
+  <div class="flex gap-2 mt-3"><button id="wax_save" class="${BP}" onclick="A.waxSave()" ${mode === 'qr_linked' && c.sessionStatus !== 'connected' ? 'disabled style="opacity:.5"' : ''}>💾 Save</button><span id="wax_msg" class="text-sm self-center"></span></div>`, 'mb-4');
+}
+A.waxMode = () => {
+  const m = val('wax_mode');
+  $('#wax_qr').classList.toggle('hidden', m !== 'qr_linked');
+  const b = $('#wax_save'); const lock = m === 'qr_linked' && !WAX.connected && (WS.cfg || {}).sessionStatus !== 'connected';
+  b.disabled = lock; b.style.opacity = lock ? '.5' : '';
+};
+A.waxConsent = () => { $('#wax_phone_row').classList.toggle('hidden', !chk('wax_consent')); };
+A.waxConnect = () => run(async () => {
+  if (!chk('wax_consent')) throw new Error('আগে সম্মতির টিক দিন');
+  const phone = val('wax_phone').replace(/\D/g, '');
+  if (phone.length < 12) throw new Error('Country code সহ নম্বর দিন (+91…)');
+  $('#wax_status').textContent = '⏳ QR তৈরি হচ্ছে…';
+  const r = await waFn('waBridge', { storeId: SID, action: 'connect', phone });
+  if (!r.ok) throw new Error(r.error || 'Bridge-এ সংযোগ হয়নি');
+  clearInterval(WAX.poll);
+  WAX.poll = setInterval(async () => {
+    try {
+      const s = await waFn('waBridge', { storeId: SID, action: 'status' });
+      if (s.status === 'qr' && s.qr) { const im = $('#wax_qrimg'); if (im) { im.src = s.qr; im.classList.remove('hidden'); } const st = $('#wax_status'); if (st) st.textContent = 'স্ক্যান করার অপেক্ষায়… (ফোনে WhatsApp → Linked Devices → Link a device)'; }
+      if (s.status === 'qr_expired') { clearInterval(WAX.poll); const im = $('#wax_qrimg'); if (im) im.classList.add('hidden'); const st = $('#wax_status'); if (st) st.innerHTML = 'QR Expired — <button class="' + BG + '" onclick="A.waxConnect()">আবার চেষ্টা করুন</button>'; }
+      if (s.status === 'connected') { clearInterval(WAX.poll); WAX.connected = true; const im = $('#wax_qrimg'); if (im) im.classList.add('hidden'); const st = $('#wax_status'); if (st) st.innerHTML = '✅ <b class="text-emerald-600">Connected</b>'; A.waxMode(); }
+      if (s.status === 'logged_out' || s.status === 'disconnected') { clearInterval(WAX.poll); const st = $('#wax_status'); if (st) st.innerHTML = '<span class="text-red-600 font-semibold">ডিসকানেক্ট হয়েছে — Reconnect WhatsApp করুন</span>'; }
+    } catch (e) { console.warn(e); }
+  }, 2500);
+});
+A.waxSave = () => run(async () => {
+  if (!isOwner()) throw new Error('শুধু দোকানের মালিক বদলাতে পারবেন');
+  const mode = val('wax_mode');
+  await setDoc(sdoc('wa_config', 'main'), {
+    whatsapp_mode: mode, auto_send: chk('wax_auto'),
+    linkedPhone: mode === 'qr_linked' ? val('wax_phone').replace(/\D/g, '') : ((WS.cfg || {}).linkedPhone || ''),
+    sessionStatus: mode === 'qr_linked' ? 'connected' : ((WS.cfg || {}).sessionStatus || ''),
+    updatedAt: Date.now()
+  }, { merge: true });
+  $('#wax_msg').textContent = '✅ সেভ হয়েছে'; toast('WhatsApp মাধ্যম সেভ হয়েছে');
+});
+/* ---- বিল সেভের পর Auto-Send (duplicate backend-এ আটকায়: wa_sends/{saleId}) ---- */
+async function waxAutoBill(s) {
+  try {
+    const c = WS.cfg || {};
+    if (!c.auto_send || !c.whatsapp_mode || c.whatsapp_mode === 'manual') return;
+    const ph = s.customerPhone || ''; if (ph.replace(/\D/g, '').length < 10) return;
+    let link = ''; try { link = await receiptLink(s); } catch (e) { }
+    const r = await waFn('waSendBill', { storeId: SID, billId: s.id, phone: ph, text: billWaText(s, link), templateParams: [s.customerName || 'Customer', s.no, money(s.total)] });
+    if (r.ok && !r.skipped) toast('বিল WhatsApp-এ পাঠানো হয়েছে ✅');
+    else if (r.error === 'LOW_BALANCE') toast('WhatsApp ব্যালেন্স শেষ — Auto-send বন্ধ, রিচার্জ করুন', 'err');
+    else if (r.error) toast('WhatsApp পাঠানো যায়নি: ' + r.error, 'err');
+  } catch (e) { console.warn('waxAutoBill', e.message); }
+}
+const _posCheckout0 = A.posCheckout;
+A.posCheckout = async () => {
+  const before = LAST.sale && LAST.sale.id;
+  await _posCheckout0();
+  if (LAST.sale && LAST.sale.id !== before) waxAutoBill(LAST.sale);
+};
+/* ---- Super Admin কার্ড (whatsapp পেজের নিচে) ---- */
+function waxAdminCard() {
+  const stores = S.stores || [];
+  if (!WAX.admStore && stores.length) WAX.admStore = stores[0].id;
+  return card(`<div class="font-semibold mb-1">☁ RAK-Books Cloud API — Wallet ও অনুমোদন (Super Admin)</div>
+  <div class="text-xs text-slate-500 mb-3">Meta Access Token এখানে নয় — Firebase Secret Manager-এ থাকে (<code>WA_ACCESS_TOKEN</code>), দোকানদার কখনো দেখতে পায় না। নিচে শুধু Phone Number ID ও template-এর নাম।</div>
+  <div class="grid md:grid-cols-3 gap-3">
+    <div><label class="${LBL}">Phone Number ID</label><input id="wax_pid" class="${IN}" placeholder="Meta Phone Number ID"></div>
+    <div><label class="${LBL}">Template নাম</label><input id="wax_tpl" class="${IN}" value="bill_receipt"></div>
+    <div><label class="${LBL}">Template ভাষা</label><input id="wax_lang" class="${IN}" value="bn"></div>
+  </div>
+  <button class="${BG} mt-2" onclick="A.waxMetaSave()">Phone Number ID সেভ</button>
+  <div class="border-t mt-4 pt-3 grid md:grid-cols-2 gap-3">
+    <div><label class="${LBL}">দোকান বাছুন</label><select id="wax_store" class="${IN}" onchange="A.waxAdmLoad()">${stores.map(s => `<option value="${esc(s.id)}" ${s.id === WAX.admStore ? 'selected' : ''}>${esc(s.storeName)} (${esc(s.id)})</option>`).join('')}</select></div>
+    <div class="flex items-end"><label class="flex items-center gap-2 text-sm font-semibold"><input id="wax_appr" type="checkbox" onchange="A.waxApprove()"> এই দোকানের Cloud API চালু (approval)</label></div>
+    <div><label class="${LBL}">প্রতি মেসেজের রেট ₹</label><div class="flex gap-1"><input id="wax_rate" type="number" step="0.01" class="${IN}"><button class="${BG}" onclick="A.waxRate()">সেভ</button></div></div>
+    <div><label class="${LBL}">Recharge ₹</label><div class="flex gap-1"><input id="wax_amt" type="number" class="${IN}"><button class="${BGR}" onclick="A.waxRecharge()">+ Add Credit / Recharge</button></div></div>
+  </div>
+  <div id="wax_adm" class="text-sm mt-3">লোড হচ্ছে…</div>`, 'mb-4');
+}
+A.waxMetaSave = () => run(async () => {
+  if (!S.isSuper) throw new Error('Super Admin only');
+  await setDoc(doc(db, 'admin_config', 'wa_cloud'), { phoneNumberId: val('wax_pid').trim(), templateName: val('wax_tpl').trim() || 'bill_receipt', templateLang: val('wax_lang').trim() || 'bn', updatedAt: Date.now() }, { merge: true });
+  toast('সেভ হয়েছে');
+});
+A.waxAdmLoad = () => run(async () => {
+  WAX.admStore = val('wax_store') || WAX.admStore; if (!WAX.admStore) return;
+  const r = await waFn('waAdmin', { action: 'getWallet', storeId: WAX.admStore });
+  if (!r.ok) throw new Error(r.error || 'লোড হয়নি');
+  WAX.adm = r;
+  const ap = $('#wax_appr'); if (ap) ap.checked = !!r.approved;
+  const rt = $('#wax_rate'); if (rt) rt.value = r.wallet.ratePerMsg ?? 1;
+  const box = $('#wax_adm');
+  if (box) box.innerHTML = `লাইভ ব্যালেন্স: <b>${money(r.wallet.balance)}</b><div class="font-semibold mt-2 mb-1">Ledger (সর্বশেষ ৫০)</div>` +
+    ((r.ledger || []).length ? r.ledger.map(l => `<div class="flex justify-between border-b py-1 text-xs"><span>${fdt(l.ts)} — ${l.type === 'recharge' ? '➕ Recharge' : '➖ মেসেজ'}${l.billId ? ' (বিল ' + esc(l.billId) + ')' : ''}${l.note ? ' ' + esc(l.note) : ''}</span><span><b>${money(l.amount)}</b> → ${money(l.balanceAfter)}</span></div>`).join('') : '<div class="text-slate-400 text-xs">এখনো কোনো লেনদেন নেই</div>');
+});
+A.waxApprove = () => run(async () => { const r = await waFn('waAdmin', { action: 'setApproval', storeId: WAX.admStore, approved: chk('wax_appr') }); if (!r.ok) throw new Error(r.error); toast('Approval সেভ হয়েছে'); });
+A.waxRate = () => run(async () => { const r = await waFn('waAdmin', { action: 'setRate', storeId: WAX.admStore, rate: num(val('wax_rate')) }); if (!r.ok) throw new Error(r.error); toast('Rate সেভ হয়েছে'); A.waxAdmLoad(); });
+A.waxRecharge = () => run(async () => { const r = await waFn('waAdmin', { action: 'recharge', storeId: WAX.admStore, amount: num(val('wax_amt')) }); if (!r.ok) throw new Error(r.error); toast('Recharge হয়েছে — ব্যালেন্স ' + money(r.balance)); A.waxAdmLoad(); });
+/* ---- পেজ দুটোতে কার্ড জুড়ে দেওয়া (আসল পেজ অপরিবর্তিত) ---- */
+const _wastore0 = PAGES.wastore;
+PAGES.wastore = () => { const r = _wastore0(); if (!featOn('whatsapp')) return r; return { html: r.html + waxStoreCard(), after: () => { if (r.after) r.after(); } }; };
+const _waAdminPage0 = PAGES.whatsapp;
+PAGES.whatsapp = () => { const r = _waAdminPage0(); return { html: r.html + waxAdminCard(), after: () => { if (r.after) r.after(); A.waxAdmLoad(); } }; };
+
+
 /* ===================== 23. BOOT — MUST STAY THE LAST LINES OF THIS FILE =====================
    Everything above (including later "UPDATE" blocks) is initialised before anything runs.
    (A boot placed earlier crashed the online store with "Cannot access … before initialization".) */
