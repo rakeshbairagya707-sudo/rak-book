@@ -5454,7 +5454,7 @@ const thermalNote = f => /^(58|80)$/.test(normPaper(f)) ? '<div class="text-xs r
    মোড, template, outbox — কিছুই বদলায়নি।
    Backend: functions/whatsapp.js  (waAdmin / waSendBill / waBridge)
    ===================================================================== */
-const WA_FN_BASE = 'https://asia-south1-' + firebaseConfig.projectId + '.cloudfunctions.net';
+const WA_FN_BASE = 'https://rak-wa-bridge.onrender.com';
 const WAX = { wallet: null, poll: null, connected: false, admStore: '', adm: null };
 async function waFn(fn, body) {
   const t = await auth.currentUser.getIdToken();
