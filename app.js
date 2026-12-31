@@ -5566,10 +5566,11 @@ A.posCheckout = async () => {
 };
 /* ---- Super Admin কার্ড (whatsapp পেজের নিচে) ---- */
 function waxAdminCard() {
+  if (!WAX.metaLoaded) { WAX.metaLoaded = true; getDoc(doc(db, 'admin_config', 'wa_cloud')).then(d => { const m = d.exists() ? d.data() : {}; const a = $('#wax_pid'), b = $('#wax_tpl'), c = $('#wax_lang'); if (a && m.phoneNumberId) a.value = m.phoneNumberId; if (b && m.templateName) b.value = m.templateName; if (c && m.templateLang) c.value = m.templateLang; }).catch(e => console.warn('wa_cloud load', e.message)); }
   const stores = S.stores || [];
   if (!WAX.admStore && stores.length) WAX.admStore = stores[0].id;
   return card(`<div class="font-semibold mb-1">☁ RAK-Books Cloud API — Wallet ও অনুমোদন (Super Admin)</div>
-  <div class="text-xs text-slate-500 mb-3">Meta Access Token এখানে নয় — Firebase Secret Manager-এ থাকে (<code>WA_ACCESS_TOKEN</code>), দোকানদার কখনো দেখতে পায় না। নিচে শুধু Phone Number ID ও template-এর নাম।</div>
+  <div class="text-xs text-slate-500 mb-3">Meta Access Token এখানে নয় — Render-এর গোপন ঘরে থাকে (<code>WA_ACCESS_TOKEN</code>), দোকানদার কখনো দেখতে পায় না। নিচে শুধু Phone Number ID ও template-এর নাম।</div>
   <div class="grid md:grid-cols-3 gap-3">
     <div><label class="${LBL}">Phone Number ID</label><input id="wax_pid" class="${IN}" placeholder="Meta Phone Number ID"></div>
     <div><label class="${LBL}">Template নাম</label><input id="wax_tpl" class="${IN}" value="bill_receipt"></div>
